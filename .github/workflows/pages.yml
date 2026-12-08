@@ -1,10 +1,10 @@
 name: pages
 
-# Publishes site/ (the project website) to Cloudflare Pages (project "wifisight"); the custom domain is set in the Pages project's Custom domains.
+# Publishes site/ (the project website) to Cloudflare Workers static assets (worker "wifisight", see wrangler.jsonc); the custom domain is set on the worker in the Cloudflare dashboard.
 on:
   push:
     branches: [main]
-    paths: ["site/**", "Cargo.lock", "about.hbs", "about.toml", ".github/workflows/pages.yml"]
+    paths: ["site/**", "Cargo.lock", "about.hbs", "about.toml", "wrangler.jsonc", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -28,4 +28,4 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy site --project-name=wifisight --branch=main
+          command: deploy
