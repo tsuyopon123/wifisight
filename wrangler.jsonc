@@ -1,0 +1,6 @@
+// Serves site/ (the project website) as Workers static assets; CI deploys it from .github/workflows/pages.yml.
+{
+  "name": "wifisight",
+  "compatibility_date": "2026-12-08",
+  "assets": { "directory": "./site" }
+}
