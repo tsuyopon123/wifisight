@@ -196,7 +196,8 @@ button.primary {
 }
 
 select,
-input[type="search"] {
+input[type="search"],
+.changes-watch input {
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   border-radius: 6px;
@@ -1224,7 +1225,8 @@ dialog p {
   max-width: 460px;
   width: 100%;
 }
-#dlg-roams {
+#dlg-roams,
+#dlg-changes {
   max-width: 820px;
   width: 100%;
 }
@@ -1233,11 +1235,23 @@ dialog p {
   overflow: auto;
   margin-bottom: 16px;
 }
-#roams-table th {
+.roams-wrap th {
   cursor: default;
 }
-#roams-table td {
+.roams-wrap td {
   white-space: nowrap;
+}
+.changes-watch {
+  margin-bottom: 10px;
+}
+.changes-watch input {
+  flex: 1;
+}
+.changes-note {
+  color: var(--warn);
+}
+.changes-note:empty {
+  display: none;
 }
 .settings {
   display: grid;

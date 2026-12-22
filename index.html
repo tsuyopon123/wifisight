@@ -185,7 +185,7 @@
 
     <footer class="statusbar">
       <span><span id="st-platform"></span><button type="button" id="st-update" class="st-link" title="Open Settings to update" hidden></button></span>
-      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button></span>
+      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button><button type="button" id="st-changes" class="st-link" title="AP change log" hidden></button></span>
       <span id="st-count"></span>
       <span id="st-warn" class="warn"></span>
     </footer>
@@ -289,6 +289,27 @@
         <div class="dlg-actions">
           <button type="button" id="roams-clear">Clear</button>
           <button type="button" id="roams-csv">Export CSV</button>
+          <button value="close" class="primary">Done</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="dlg-changes" aria-labelledby="dlg-changes-title">
+      <form method="dialog">
+        <h2 id="dlg-changes-title">AP change log</h2>
+        <p>APs that appear, disappear or change SSID, channel, width or security while the Scanner runs. For a computer or probe that stays in one place: it starts over after a pause, takes what it hears in the first minutes (3 in Realtime) as already there, leaves out APs weaker than −75 dBm, and logs a change once it has held for one to two minutes. An AP that the scans often miss, or that is new, is reported as lost later: after up to 6 minutes in Realtime, or 20 at the 30 s interval.</p>
+        <p id="changes-note" class="changes-note" role="status"></p>
+        <label class="field changes-watch">Watch
+          <input type="text" id="changes-watch" placeholder="All APs. Filter syntax, e.g. ssid:techconf" spellcheck="false" title="Show only changes of BSSs that match this filter (same syntax as the main filter). With your own SSID here, it also shows other BSSIDs that start using it." />
+        </label>
+        <div class="roams-wrap">
+          <table class="mini" id="changes-table">
+            <thead><tr><th>Time</th><th>Event</th><th>AP</th><th>SSID</th><th>BSSID</th><th class="num">RSSI (dBm)</th><th>Change</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="dlg-actions">
+          <button type="button" id="changes-clear">Clear</button>
+          <button type="button" id="changes-csv">Export CSV</button>
           <button value="close" class="primary">Done</button>
         </div>
       </form>
