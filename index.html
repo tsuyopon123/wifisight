@@ -282,6 +282,16 @@
         </div>
       </form>
     </dialog>
+    <dialog id="dlg-clear" aria-labelledby="dlg-clear-title">
+      <form method="dialog">
+        <h2 id="dlg-clear-title">Clear session?</h2>
+        <p>All collected BSS and signal history will be discarded. Export first if you need it.</p>
+        <div class="dlg-actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="ok" class="danger-solid">Clear</button>
+        </div>
+      </form>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

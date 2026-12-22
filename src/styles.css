@@ -8,6 +8,7 @@
   --poor: #f26904;
   --bad: #db2b33;
   --danger: #be2323;
+  --danger-fg: #ffffff;
   /* z-index scale */
   --z-sticky: 10;
   --z-tooltip: 20;
@@ -1305,6 +1306,12 @@ details.sv-sec > :not(summary) {
 }
 
 /* ── dialogs ── */
+button.danger-solid,
+button.danger-solid:hover {
+  background: var(--danger);
+  color: var(--danger-fg);
+  font-weight: 500;
+}
 dialog {
   background: var(--bg-2);
   color: var(--fg);

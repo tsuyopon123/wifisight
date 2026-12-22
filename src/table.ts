@@ -274,6 +274,7 @@ export function bindColumns(table: HTMLElement, onChange: () => void): () => boo
     }
   };
   thead.onmousedown = (e) => {
+    if (e.button || e.ctrlKey) return; // right-click: the native menu swallows the mouseup that would end the resize
     const th = (e.target as HTMLElement).closest(".rz")?.parentElement;
     if (!th) return;
     resizing = true;

@@ -297,6 +297,21 @@ try {
     await click(view);
     await click({ x: 400, y: 400 });
     check("M5 a click elsewhere closes it", await menu(), "");
+    await click(await at("#btn-menu"));
+    await click(await at(".menu-pop button:last-child"));
+    check("M6 Clear Session asks first, with Cancel focused", await ev(`document.getElementById("dlg-clear").open && document.activeElement.value`), "cancel");
+    await click(await at("#dlg-clear .danger-solid"));
+    await sleep(100);
+    check("M6b a later Esc can't repeat the Clear", await ev(`(({ open, returnValue }) => [open, returnValue].join())(document.getElementById("dlg-clear"))`), "false,");
+    const dragged = (button) =>
+      ev(`(() => {
+        const rz = document.querySelector("#bss-table th .rz"), th = rz.parentElement;
+        const at = (type, target, x) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: ${button}, clientX: x }));
+        at("mousedown", rz, 100), at("mousemove", window, 160), at("mouseup", window, 160);
+        return !!th.style.width;
+      })()`);
+    check("M7 the right button doesn't resize a column", await dragged(2), false);
+    check("M8 the left button does", await dragged(0), true);
   }
 } catch (e) {
   failed++;

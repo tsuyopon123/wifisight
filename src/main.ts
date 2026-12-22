@@ -517,11 +517,16 @@ function bindMenu() {
     recolor();
     render();
   });
+  const dlg = $<HTMLDialogElement>("dlg-clear");
+  dlg.onclose = () => {
+    if (dlg.returnValue === "ok") clearSession();
+    dlg.returnValue = ""; // Esc keeps the last value: don't clear on it next time
+  };
 }
 
-async function confirmClear() {
-  const text = "All collected BSS and signal history will be discarded. Export first if you need it.";
-  if (await api.ask(text, { title: "Clear session?", okLabel: "Clear", cancelLabel: "Cancel" })) clearSession();
+/** Not api.ask(): the OS dialog's default button is always the confirming one, so Return would clear. Here it's Cancel. */
+function confirmClear() {
+  $<HTMLDialogElement>("dlg-clear").showModal();
 }
 
 /** Settings dialog: OUI database, location, updates; and the status-bar shortcuts into it. */
