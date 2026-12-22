@@ -69,7 +69,7 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
+  const { identifier: mockId } = await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
   await send("Page.navigate", { url: base });
   await waitFor("window.__mock && window.__mock.scans > 0", 15000);
   await ev(`document.querySelector('#mode-seg button[data-mode="survey"]').click()`);
@@ -278,6 +278,26 @@ try {
     check("S2 rescan keeps the list scrolled", await ev(`(({ scrollTop, scrollLeft }) => [scrollTop, scrollLeft])(document.getElementById("table-wrap"))`).then(JSON.stringify), "[400,300]");
   }
 
+  // ───────── without Tauri (the page a probe serves): menus are HTML ─────────
+  {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: mockId });
+    await send("Page.navigate", { url: base });
+    await waitFor(`!window.__mock && document.getElementById("st-platform")?.textContent.startsWith("browser")`);
+    const at = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const menu = () => ev(`[...document.querySelectorAll(".menu-pop button")].map((b) => (b.ariaChecked === "true" ? "✓" : "") + b.textContent).join("|")`);
+    const view = await at("#btn-view");
+    await click(view);
+    check("M1 View menu", await menu(), "✓Hidden SSIDs|Only Current Networks|✓Charts");
+    await click(await at(".menu-pop button:last-child"));
+    check("M2 picking an item closes the menu and acts", [await menu(), await ev(`document.getElementById("bottom").hidden`)].join(), ",true");
+    await click(view);
+    check("M3 the check mark follows", await menu(), "✓Hidden SSIDs|Only Current Networks|Charts");
+    await click(view);
+    check("M4 a second click on the button closes it", await menu(), "");
+    await click(view);
+    await click({ x: 400, y: 400 });
+    check("M5 a click elsewhere closes it", await menu(), "");
+  }
 } catch (e) {
   failed++;
   console.error(e);

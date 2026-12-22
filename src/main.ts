@@ -4,11 +4,15 @@ import * as survey from "./survey";
 import { detailsText, renderDetails } from "./details";
 import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState } from "./table";
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link";
+import { installMenuBar, popupMenu, type MenuEntry } from "./menu";
 import { actions, explain } from "./errors";
 import type { Band, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
 import { $, colorFor, csvCell, esc, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn } from "./util";
 
 const ALL_BANDS: Band[] = ["2.4", "5", "6"];
+/** Text people copy out of the app; the same list as `user-select: text` in styles.css. */
+const SELECTABLE = "#details, #roams-table td, .err-raw, #probe-status";
+const onMac = navigator.userAgent.includes("Macintosh");
 
 const state = {
   running: true,
@@ -20,6 +24,7 @@ const state = {
   filter: "",
   showHidden: true,
   onlyCurrent: false,
+  charts: true,
   tab: "signal" as Tab,
   historyMs: 300000,
   tracks: new Map<string, Track>(),
@@ -114,6 +119,12 @@ function render() {
   const cur = rows.filter((t) => t.lastSeen >= state.latestScan).length;
   $("st-count").textContent = `${cur} current / ${rows.length} shown / ${state.tracks.size} total BSS`;
   renderStatus();
+  renderViewButton();
+}
+
+/** Lit while its menu hides networks, so an incomplete list isn't a mystery. */
+function renderViewButton() {
+  $("btn-view").classList.toggle("on", !state.showHidden || (state.mode === "scanner" && state.onlyCurrent));
 }
 
 function renderStatus() {
@@ -220,8 +231,6 @@ function resetFilters() {
   state.onlyCurrent = false;
   state.bands = new Set(ALL_BANDS);
   $<HTMLInputElement>("filter").value = "";
-  $<HTMLInputElement>("chk-hidden").checked = true;
-  $<HTMLInputElement>("chk-stale").checked = false;
   document.querySelectorAll<HTMLElement>("#band-filter button").forEach((b) => setOn(b, true));
   render();
 }
@@ -271,6 +280,7 @@ function setRunning(on: boolean) {
   state.running = on;
   state.scanSeq++;
   $("btn-run").textContent = on ? "Pause" : "Start";
+  $("btn-run").classList.toggle("paused", !on);
   window.clearTimeout(timer);
   if (on) {
     dropScans(); // the user may have moved while paused
@@ -285,6 +295,7 @@ const trackJson = (t: Track) => ({ firstSeen: t.firstSeen, lastSeen: t.lastSeen,
 // ───────────────────────── events ─────────────────────────
 
 function bind() {
+  bindWindow();
   bindToolbar();
   bindTable();
   bindChart();
@@ -292,6 +303,33 @@ function bind() {
   bindSettings();
   bindExports();
   bindKeys();
+}
+
+/** What a desktop window does and a web page doesn't. Only in the app, not on the page a probe serves. */
+function bindWindow() {
+  if (!api.isTauri) return;
+  const root = document.documentElement;
+  // no "Reload" / "Look Up" menu; text fields, and selected text where it can be selected, keep theirs (copy, paste)
+  document.addEventListener("contextmenu", (e) => {
+    const el = e.target as HTMLElement;
+    const text = el.closest(SELECTABLE) && getSelection()?.toString();
+    if (!import.meta.env.DEV && !text && !el.closest("input, textarea")) e.preventDefault();
+  });
+  window.addEventListener("blur", () => root.classList.add("inactive"));
+  window.addEventListener("focus", () => root.classList.remove("inactive"));
+  if (!onMac) return;
+  // the toolbar is the title bar: room for the window buttons, except in fullscreen, where they're gone
+  root.classList.add("mac");
+  document.querySelector<HTMLElement>(".toolbar")!.dataset.tauriDragRegion = "deep";
+  api.onFullscreen((on) => root.classList.toggle("fullscreen", on)).catch(console.error);
+  installMenuBar({
+    settings: () => $("btn-settings").click(),
+    csv: exportCsv,
+    json: exportJson,
+    clear: confirmClear,
+    scanner: () => setMode("scanner"),
+    survey: () => setMode("survey"),
+  }).catch(console.error);
 }
 
 /** Scan controls, mode switch, source (probe / interface) and the filters. */
@@ -333,28 +371,30 @@ function bindToolbar() {
     state.filter = (e.target as HTMLInputElement).value;
     render();
   };
-  $<HTMLInputElement>("chk-hidden").onchange = (e) => {
-    state.showHidden = (e.target as HTMLInputElement).checked;
-    render();
-  };
-  $<HTMLInputElement>("chk-stale").onchange = (e) => {
-    state.onlyCurrent = (e.target as HTMLInputElement).checked;
-    render();
-  };
-  const charts = $<HTMLInputElement>("chk-charts");
   const showCharts = (on: boolean) => {
-    charts.checked = on;
+    state.charts = on;
     $("splitter").hidden = $("bottom").hidden = !on;
     save("wifisight.charts", on ? "1" : "0");
   };
   showCharts(load("wifisight.charts") !== "0");
-  charts.onchange = () => showCharts(charts.checked);
+  const toggle = (key: "showHidden" | "onlyCurrent") => () => {
+    state[key] = !state[key];
+    render();
+  };
+  $("btn-view").onclick = () => {
+    const items: MenuEntry[] = [{ text: "Hidden SSIDs", checked: state.showHidden, action: toggle("showHidden") }];
+    if (state.mode === "scanner") {
+      items.push({ text: "Only Current Networks", checked: state.onlyCurrent, action: toggle("onlyCurrent") });
+      items.push("-", { text: "Charts", checked: state.charts, action: () => showCharts(!state.charts) });
+    }
+    popupMenu(items, $("btn-view"));
+  };
 }
 
 /** BSS table: sort / select / hide from charts, column layout, details pane. */
 function bindTable() {
   const table = $("bss-table");
-  const resizing = bindColumns(table, $("col-pop"), render);
+  const resizing = bindColumns(table, render);
   table.onclick = (e) => {
     const target = e.target as HTMLElement;
     const th = target.closest("th");
@@ -438,20 +478,18 @@ function bindChart() {
   };
 }
 
-const menuOpen = () => !$("menu-pop").hidden;
-
-function setMenu(open: boolean) {
-  $("menu-pop").hidden = !open;
-  $("btn-menu").setAttribute("aria-expanded", String(open));
-}
-
-/** ☰ menu, the empty-state / notice buttons, help, theme. */
+/** Export menu, the empty-state / notice buttons, help, theme. */
 function bindMenu() {
-  $("btn-menu").onclick = (e) => {
-    e.stopPropagation();
-    setMenu(!menuOpen());
-  };
-  document.addEventListener("click", () => setMenu(false));
+  $("btn-menu").onclick = () =>
+    popupMenu(
+      [
+        { text: "Table as CSV…", action: exportCsv },
+        { text: "Session Log (JSON)…", action: exportJson },
+        "-",
+        { text: "Clear Session…", action: confirmClear },
+      ],
+      $("btn-menu"),
+    );
   $("empty").onclick = (e) => {
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-empty]")?.dataset.empty;
     if (act === "reset") resetFilters();
@@ -479,9 +517,11 @@ function bindMenu() {
     recolor();
     render();
   });
-  const dlg = $<HTMLDialogElement>("dlg-clear");
-  $("btn-clear").onclick = () => dlg.showModal();
-  dlg.onclose = () => dlg.returnValue === "ok" && clearSession();
+}
+
+async function confirmClear() {
+  const text = "All collected BSS and signal history will be discarded. Export first if you need it.";
+  if (await api.ask(text, { title: "Clear session?", okLabel: "Clear", cancelLabel: "Cancel" })) clearSession();
 }
 
 /** Settings dialog: OUI database, location, updates; and the status-bar shortcuts into it. */
@@ -506,23 +546,25 @@ function bindSettings() {
   }
 }
 
-/** CSV / JSON exports and the roaming log. */
+async function exportCsv() {
+  const rows = sortTracks(visibleTracks(), state.table);
+  await api.saveFile(`wifisight-${stamp()}.csv`, toCsv(rows), "csv");
+}
+
+async function exportJson() {
+  const data = {
+    app: "wifisight",
+    exportedAt: new Date().toISOString(),
+    interface: state.lastInterface,
+    tracks: [...state.tracks.values()].map(trackJson),
+    link: state.link,
+    linkEvents: state.linkEvents,
+  };
+  await api.saveFile(`wifisight-${stamp()}.json`, JSON.stringify(data), "json");
+}
+
+/** The roaming log. */
 function bindExports() {
-  $("btn-csv").onclick = async () => {
-    const rows = sortTracks(visibleTracks(), state.table);
-    await api.saveFile(`wifisight-${stamp()}.csv`, toCsv(rows), "csv");
-  };
-  $("btn-json").onclick = async () => {
-    const data = {
-      app: "wifisight",
-      exportedAt: new Date().toISOString(),
-      interface: state.lastInterface,
-      tracks: [...state.tracks.values()].map(trackJson),
-      link: state.link,
-      linkEvents: state.linkEvents,
-    };
-    await api.saveFile(`wifisight-${stamp()}.json`, JSON.stringify(data), "json");
-  };
   $("st-roams").onclick = () => {
     renderRoams();
     $<HTMLDialogElement>("dlg-roams").showModal();
@@ -538,7 +580,13 @@ function bindExports() {
 function bindKeys() {
   document.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement;
+    // WebView2's own keys: a reload would throw the session away
+    if (api.isTauri && !onMac && !import.meta.env.DEV && (e.key === "F5" || (e.ctrlKey && /^[rp]$/i.test(e.key)))) return e.preventDefault();
     if (document.querySelector("dialog[open]")) return;
+    if ((onMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && e.key === "f") {
+      e.preventDefault();
+      return $<HTMLInputElement>("filter").select();
+    }
     if ((e.metaKey || e.ctrlKey) && (e.key === "1" || e.key === "2")) {
       e.preventDefault();
       return setMode(e.key === "1" ? "scanner" : "survey");
@@ -563,8 +611,7 @@ function bindKeys() {
         render();
       }
     } else if (e.key === "Escape") {
-      if (menuOpen()) setMenu(false);
-      else select(null);
+      select(null);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const rows = sortTracks(visibleTracks(), state.table);
@@ -584,6 +631,7 @@ function setMode(mode: typeof state.mode) {
   $("main").hidden = mode !== "scanner";
   $("survey").hidden = mode !== "survey";
   survey.setActive(mode === "survey");
+  renderViewButton();
   if (mode === "scanner") render();
 }
 
@@ -593,6 +641,7 @@ function applyTheme(t: string) {
   if (!THEMES.includes(t)) t = ""; // e.g. a theme saved by an older version
   if (t) document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
+  api.setWindowTheme(t).catch(console.error);
 }
 
 /** BSS colours are computed for the current theme: redo them after it changes. */

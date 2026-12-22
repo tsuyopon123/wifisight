@@ -13,8 +13,8 @@
           <button data-mode="scanner" class="on" aria-pressed="true" title="Scanner (⌘1 / Ctrl+1)">Scanner</button>
           <button data-mode="survey" aria-pressed="false" title="Survey (⌘2 / Ctrl+2)">Survey</button>
         </div>
-        <button id="btn-run" class="primary" title="Start / pause scanning (Space)">Pause</button>
-        <label class="field">Interval
+        <button id="btn-run" title="Start / pause scanning (Space)">Pause</button>
+        <label class="field" title="Scan interval"><span>Interval</span>
           <select id="sel-interval">
             <option value="0" selected>Realtime</option>
             <option value="2000">2 s</option>
@@ -23,33 +23,21 @@
             <option value="30000">30 s</option>
           </select>
         </label>
-        <div class="seg scanner-only" id="band-filter" role="group" aria-label="Band filter">
+        <div class="toggles scanner-only" id="band-filter" role="group" aria-label="Band filter (GHz)" title="Bands to show (GHz)">
           <button data-band="2.4" class="on" aria-pressed="true">2.4</button>
           <button data-band="5" class="on" aria-pressed="true">5</button>
           <button data-band="6" class="on" aria-pressed="true">6</button>
         </div>
         <input id="filter" type="search" aria-label="Filter (see Help for the syntax)" placeholder="Filter  ch:36, sec:wpa3, band:6 …" title="Free text matches SSID / BSSID / vendor / AP. Keys: ch: band: sec: ssid: vendor: ap: phy: w: rssi:, comparisons like rssi&lt;-75. Space = AND, comma = OR, ! = NOT. Help (?) lists them all." />
-        <label class="check" title="Include networks that hide their SSID"><input type="checkbox" id="chk-hidden" checked /> hidden SSIDs</label>
-        <label class="check scanner-only"><input type="checkbox" id="chk-stale" /> only current</label>
-        <label class="check scanner-only"><input type="checkbox" id="chk-charts" checked /> charts</label>
       </div>
       <div class="tb-end">
-        <div class="menu scanner-only">
-          <button id="btn-menu" aria-controls="menu-pop" aria-expanded="false">Export ▾</button>
-          <div class="menu-pop" id="menu-pop" hidden>
-            <button id="btn-csv">Table as CSV…</button>
-            <button id="btn-json">Session log (JSON)…</button>
-            <hr />
-            <button id="btn-clear" class="danger">Clear session…</button>
-          </div>
-        </div>
-        <button id="btn-settings" class="icon-label">
+        <button id="btn-view" class="pulldown" aria-haspopup="menu" title="Hidden SSIDs, current networks only, charts">View</button>
+        <button id="btn-menu" class="pulldown scanner-only" aria-haspopup="menu">Export</button>
+        <button id="btn-settings" class="icon-label" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-          Settings
         </button>
-        <button id="btn-help" class="icon-label" title="Keyboard shortcuts and filter syntax (?)">
+        <button id="btn-help" class="icon-label" title="Keyboard shortcuts and filter syntax (?)" aria-label="Help">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
-          Help
         </button>
       </div>
     </header>
@@ -63,16 +51,17 @@
         </table>
         <div id="empty" class="empty" hidden></div>
       </section>
-      <div class="menu-pop" id="col-pop" hidden></div>
       <div id="splitter" title="Drag to resize"></div>
       <section id="bottom">
         <div id="chart-pane">
           <nav class="tabs" id="tabs">
-            <button data-tab="signal" class="on" aria-pressed="true">Signal</button>
-            <button data-tab="2.4" aria-pressed="false">2.4 GHz</button>
-            <button data-tab="5" aria-pressed="false">5 GHz</button>
-            <button data-tab="6" aria-pressed="false">6 GHz</button>
-            <button data-tab="load" aria-pressed="false">Utilization</button>
+            <div class="seg">
+              <button data-tab="signal" class="on" aria-pressed="true">Signal</button>
+              <button data-tab="2.4" aria-pressed="false">2.4 GHz</button>
+              <button data-tab="5" aria-pressed="false">5 GHz</button>
+              <button data-tab="6" aria-pressed="false">6 GHz</button>
+              <button data-tab="load" aria-pressed="false">Utilization</button>
+            </div>
             <div class="spacer"></div>
             <label class="field small" id="history-field">History
               <select id="sel-history">
@@ -152,12 +141,11 @@
           <p class="sv-hint" id="sv-band-hint" hidden>Channels are compared within one band.</p>
         </section>
         <section class="sv-sec">
-          <h4 class="sv-h">Access points <span id="sv-aps-n" class="sv-n"></span><span class="spacer"></span><button id="sv-ap-cols" title="Show / hide columns (or right-click a header)">Columns ▾</button></h4>
+          <h4 class="sv-h">Access points <span id="sv-aps-n" class="sv-n"></span><span class="spacer"></span><button id="sv-ap-cols" class="pulldown" aria-haspopup="menu" title="Show / hide columns (or right-click a header)">Columns</button></h4>
           <p class="sv-hint">Click an AP to show only it on the map. ✕ estimated position, ◆ placed — drag a marker to place it.</p>
           <p class="sv-focus" id="sv-ap-focus" hidden></p>
           <label class="sv-row" id="sv-bssid-row" hidden><span>BSSID</span><select id="sv-bssid"></select></label>
           <table id="sv-aps"></table>
-          <div class="menu-pop" id="sv-col-pop" hidden></div>
         </section>
         <section class="sv-sec">
           <h4 class="sv-h">Points <span id="sv-points-n" class="sv-n"></span></h4>
@@ -238,6 +226,7 @@
         <dl>
           <dt><kbd>Space</kbd></dt><dd>Start / pause scanning</dd>
           <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd></dt><dd>Scanner / Survey (Ctrl on Windows / Linux)</dd>
+          <dt><kbd>⌘F</kbd></dt><dd>Go to the filter field (Ctrl on Windows / Linux)</dd>
           <dt><kbd>?</kbd></dt><dd>This help</dd>
         </dl>
         <h3>Scanner</h3>
@@ -290,16 +279,6 @@
           <button type="button" id="roams-clear">Clear</button>
           <button type="button" id="roams-csv">Export CSV</button>
           <button value="close" class="primary">Done</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog id="dlg-clear" aria-labelledby="dlg-clear-title">
-      <form method="dialog">
-        <h2 id="dlg-clear-title">Clear session?</h2>
-        <p>All collected BSS and signal history will be discarded. Export first if you need it.</p>
-        <div class="dlg-actions">
-          <button value="cancel" autofocus>Cancel</button>
-          <button value="ok" class="danger-solid">Clear</button>
         </div>
       </form>
     </dialog>

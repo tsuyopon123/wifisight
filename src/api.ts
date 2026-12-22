@@ -96,6 +96,17 @@ export async function openReleases(): Promise<void> {
   if (isTauri) await (await import("@tauri-apps/plugin-opener")).openUrl("https://github.com/tsuyopon123/wifisight/releases/latest");
 }
 
+/** Title bar, native menus and dialogs in the app's theme; "" = follow the OS. */
+export async function setWindowTheme(t: string): Promise<void> {
+  if (isTauri) await (await import("@tauri-apps/api/window")).getCurrentWindow().setTheme((t || null) as "dark" | "light" | null);
+}
+
+/** Calls back with "is fullscreen" whenever the window is resized. */
+export async function onFullscreen(cb: (on: boolean) => void): Promise<void> {
+  const w = (await import("@tauri-apps/api/window")).getCurrentWindow();
+  await w.onResized(async () => cb(await w.isFullscreen()));
+}
+
 export async function requestLocation(): Promise<void> {
   if (isTauri) await invoke("request_location");
 }
@@ -133,7 +144,7 @@ export async function autosaveRead(): Promise<string | null> {
   }
 }
 
-export async function ask(message: string): Promise<boolean> {
-  if (isTauri) return (await import("@tauri-apps/plugin-dialog")).ask(message, { kind: "warning" });
+export async function ask(message: string, labels: { title?: string; okLabel?: string; cancelLabel?: string } = {}): Promise<boolean> {
+  if (isTauri) return (await import("@tauri-apps/plugin-dialog")).ask(message, { kind: "warning", ...labels });
   return window.confirm(message);
 }
