@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import type { LinkInfo } from "./types";
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link.ts";
+import { csvCell } from "./util.ts";
 
 const l = (bssid: string, o: Partial<LinkInfo> = {}): LinkInfo => ({ bssid, ssid: null, rssiDbm: -60, txMbps: 866.7, rxMbps: null, mcs: null, nss: null, ...o });
 
@@ -26,7 +27,7 @@ assert.equal(linkText(l("a", { txMbps: null, mcs: 7, nss: 1 })), "MCS 7 (1 strea
 assert.equal(linkText(l("a", { txMbps: null })), "");
 
 // CSV: header + one row per event, names quoted when needed
-const csv = eventsCsv([roam, down, up], (b) => (b === "a" ? "hall, east" : b!)).trim().split("\n");
+const csv = eventsCsv([roam, down, up], (b) => (b === "a" ? "hall, east" : b!), csvCell).trim().split("\n");
 assert.equal(csv.length, 4);
 assert.match(csv[1], /,roam,a,"hall, east",b,b,-78,-50,866.7,1200,$/);
 assert.match(csv[3], /,connect,,,c,c,,-60,,866.7,23480$/);

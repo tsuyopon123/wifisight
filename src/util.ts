@@ -58,9 +58,14 @@ export function openColumnPicker(pop: HTMLElement, cols: { key: string; label: s
   pop.style.top = `${y}px`;
 }
 
+/**
+ * One CSV cell. Text that a spreadsheet would run as a formula gets a leading ' (anyone nearby can name an SSID
+ * `=HYPERLINK(…)`); numbers such as -55 stay numbers.
+ */
 export function csvCell(v: unknown): string {
-  const s = v == null ? "" : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = v == null ? "" : String(v);
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export function esc(s: string): string {

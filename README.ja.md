@@ -190,7 +190,7 @@ macOS の位置情報の権限は `.app` ごとに付与されるため、`npm r
 | `crates/wifi-cli` | CLI（`wifisight-cli`） |
 | `src-tauri` | Tauri のバックエンド |
 | `src` | UI（TypeScript、Canvas） |
-| `site` | Web サイト（静的 HTML。GitHub Pages で公開） |
+| `site` | Web サイト（静的 HTML。Cloudflare Workers で公開） |
 
 ### テスト
 

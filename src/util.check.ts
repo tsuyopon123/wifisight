@@ -1,7 +1,7 @@
 // Run: node src/util.check.ts
 import assert from "node:assert/strict";
 import type { BssInfo, Track } from "./types";
-import { matchFilter, parseFilter } from "./util.ts";
+import { csvCell, matchFilter, parseFilter } from "./util.ts";
 
 // parsing: OR groups, AND terms, quotes, empty groups, bare "!"
 assert.deepEqual(parseFilter(""), []);
@@ -60,5 +60,15 @@ assert.deepEqual(f("tostring>1"), []);
 assert.deepEqual(f('ssid:"free wi-fi"'), ["Free Wi-Fi"]);
 assert.deepEqual(f("ssid:free wi-fi"), []); // now two terms: ssid:free AND wi-fi
 assert.deepEqual(f('"free wi"'), ["Free Wi-Fi"]);
+
+// CSV: text that starts like a formula is defused, numbers are not; separators, quotes and line breaks are quoted
+for (const s of ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1"]) assert.equal(csvCell(s), `'${s}`);
+assert.equal(csvCell("\r=1"), `"'\r=1"`);
+assert.equal(csvCell('=HYPERLINK("http://x","y")'), `"'=HYPERLINK(""http://x"",""y"")"`);
+assert.equal(csvCell(-55), "-55");
+assert.equal(csvCell("Free Wi-Fi"), "Free Wi-Fi");
+assert.equal(csvCell('a,"b"'), '"a,""b"""');
+assert.equal(csvCell("a\nb"), '"a\nb"');
+assert.equal(csvCell(null), "");
 
 console.log("util ok");
