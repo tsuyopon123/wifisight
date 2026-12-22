@@ -59,12 +59,13 @@ export function openColumnPicker(pop: HTMLElement, cols: { key: string; label: s
 }
 
 /**
- * One CSV cell. Text that a spreadsheet would run as a formula gets a leading ' (anyone nearby can name an SSID
- * `=HYPERLINK(…)`); numbers such as -55 stay numbers.
+ * One CSV cell. Text that a spreadsheet would run as a formula gets a ' before the sign (anyone nearby can name an
+ * SSID `=HYPERLINK(…)`), also after a `;`, tab or line break: where Excel splits on `;`, our quotes don't hold a cell
+ * together. Numbers such as -55 stay numbers.
  */
 export function csvCell(v: unknown): string {
   let s = v == null ? "" : String(v);
-  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (typeof v === "string") s = s.replace(/(^|[;\t\r\n])(["\s]*)(?=[=+\-@＝＋－＠])/g, "$1$2'");
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
