@@ -6,7 +6,7 @@ import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link";
 import { actions, explain } from "./errors";
 import type { Band, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
-import { $, colorFor, esc, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn } from "./util";
+import { $, colorFor, csvCell, esc, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn } from "./util";
 
 const ALL_BANDS: Band[] = ["2.4", "5", "6"];
 
@@ -211,6 +211,7 @@ function renderNotice() {
   }
   el.hidden = !html;
   setHtml(el, html);
+  $("btn-run").title = state.running && state.lastError ? "Scanning, but every scan is failing — see the message above (Space pauses)" : "Start / pause scanning (Space)";
 }
 
 function resetFilters() {
@@ -531,7 +532,7 @@ function bindExports() {
     renderStatus();
     renderRoams();
   };
-  $("roams-csv").onclick = () => api.saveFile(`wifisight-roams-${stamp()}.csv`, eventsCsv(state.linkEvents, apLabel), "csv");
+  $("roams-csv").onclick = () => api.saveFile(`wifisight-roams-${stamp()}.csv`, eventsCsv(state.linkEvents, apLabel, csvCell), "csv");
 }
 
 function bindKeys() {
@@ -611,7 +612,6 @@ async function requestLocation() {
   await api.requestLocation();
   state.location = (await api.platformInfo()).locationStatus;
   renderNotice();
-  $("btn-run").title = state.running && state.lastError ? "Scanning, but every scan is failing — see the message above (Space pauses)" : "Start / pause scanning (Space)";
 }
 
 function select(bssid: string | null, scroll = false) {

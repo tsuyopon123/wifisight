@@ -181,7 +181,7 @@ The per-OS scanners only collect raw BSS data and IEs; all parsing happens in th
 | `crates/wifi-cli` | CLI (`wifisight-cli`) |
 | `src-tauri` | Tauri backend |
 | `src` | UI (TypeScript, Canvas) |
-| `site` | Website (static HTML, published to GitHub Pages) |
+| `site` | Website (static HTML, published to Cloudflare Workers) |
 
 ### Tests
 

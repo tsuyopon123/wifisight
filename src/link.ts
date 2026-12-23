@@ -41,12 +41,8 @@ export function gaps(events: LinkEvent[]): Map<LinkEvent, number> {
   return m;
 }
 
-export function eventsCsv(events: LinkEvent[], name: (bssid: string | null) => string): string {
-  // same as util.csvCell; not imported because link.check.ts runs this file directly in Node
-  const q = (v: unknown) => {
-    const s = v == null ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
+/** `q` = util.csvCell, passed in because link.check.ts runs this file directly in Node (no extensionless imports). */
+export function eventsCsv(events: LinkEvent[], name: (bssid: string | null) => string, q: (v: unknown) => string): string {
   const gap = gaps(events);
   const head = "time,kind,from,from_name,to,to_name,rssi_before,rssi_after,tx_before_mbps,tx_after_mbps,gap_ms";
   const rows = events.map((e) =>
