@@ -327,6 +327,9 @@ try {
       return [...document.querySelectorAll("#checks-table .swatch")].map((e) => { const [r, g, b] = getComputedStyle(e).color.match(/\\d+/g).map(Number); for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 12) return true; return false; }).join();
     })()`), "true,true,false");
     // fail, answer, fail; every edit of the list checks again, and keeps the results of the targets that stay
+    // (results that come in during a scan hardly count, so none may run here)
+    await ev(`document.getElementById("btn-run").click()`);
+    await waitFor(`!window.__mock.busy`, 3000);
     for (const down of [true, false, true]) {
       await ev(`window.__mock.down = ${down}`);
       if (down) await ev(`document.querySelector('[data-remove="http http://y/"]').click()`);
@@ -341,6 +344,7 @@ try {
       const drawn = (c, from, to) => { for (let i = from * k * cv.width * 4; i < to * k * cv.width * 4; i += 4) if (data[i + 3] > 200 && c.every((v, j) => Math.abs(data[i + j] - v) < 5)) return true; return false; };
       return [drawn(ping, 0, 34), drawn(dns, 0, 34), drawn(ping, 40, cv.height / k)].join();
     })()`), "true,true,true");
+    await ev(`document.getElementById("btn-run").click()`);
     await set("chk-checks", false);
     check("E3e switched on again an hour later, the old results aren't shown as current", await ev(`(() => {
       const now = Date.now, on = document.getElementById("chk-checks");
