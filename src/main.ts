@@ -3,6 +3,7 @@ import { ChartView, type Tab } from "./charts";
 import * as survey from "./survey";
 import { detailsText, renderDetails } from "./details";
 import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState } from "./table";
+import { renderLoad } from "./loadview";
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link";
 import { installMenuBar, popupMenu, type MenuEntry } from "./menu";
 import { actions, explain } from "./errors";
@@ -236,7 +237,13 @@ function resetFilters() {
 }
 
 function renderChart() {
-  chart.draw(state.tab, visibleTracks(), state.table.selected, Date.now(), state.historyMs, state.latestScan);
+  const load = state.tab === "load";
+  $("load").hidden = !load;
+  $("chart").hidden = load;
+  if (load) {
+    const current = (t: Track) => t.lastSeen >= state.latestScan;
+    renderLoad($("load"), visibleTracks().filter(current), [...state.tracks.values()].filter(current));
+  } else chart.draw(state.tab, visibleTracks(), state.table.selected, Date.now(), state.historyMs, state.latestScan);
   $("history-field").style.visibility = state.tab === "signal" ? "visible" : "hidden";
 }
 
@@ -465,6 +472,10 @@ function bindChart() {
   canvas.onclick = (e) => {
     const h = chart.hitTest(e.offsetX, e.offsetY);
     if (h?.bssid) select(h.bssid, true);
+  };
+  $("load").onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-bssid]");
+    if (b?.dataset.bssid) select(b.dataset.bssid, true);
   };
   new ResizeObserver(() => renderChart()).observe(canvas.parentElement!);
 
