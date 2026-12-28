@@ -170,7 +170,8 @@ function judge(bad: string[], fine: string[], from: number, to: number, links: K
   const near = roams.filter((r) => r.t >= from - BEFORE_MS && r.t <= to);
   if (near.some((r) => !r.e.to)) signs.push("disconnected");
   if (near.some((r) => r.e.from && r.e.to)) signs.push("roamed");
-  const during = links.filter((l) => l.t >= from - BEFORE_MS && l.t <= to && l.rssi != null).map((l) => l.rssi!);
+  const now = links.filter((l) => l.t >= from - BEFORE_MS && l.t <= to);
+  const during = now.filter((l) => l.rssi != null).map((l) => l.rssi!);
   const before = links.filter((l) => l.t >= from - 300000 && l.t < from - BEFORE_MS && l.rssi != null).map((l) => l.rssi!);
   const low = Math.min(...during);
   const usual = before.length ? quantile(before, 0.5) : null;
@@ -183,7 +184,8 @@ function judge(bad: string[], fine: string[], from: number, to: number, links: K
     // some routers answer pings only when they have nothing else to do
     if (fine.length) return say("Target", "beyond the gateway is fine");
     if (signs.length) return say("Wi-Fi", "gateway too");
-    return during.length ? say("Wi-Fi or LAN", "gateway too", "signal steady") : say("LAN", "gateway too", "not on Wi-Fi");
+    if (now.length && now.every((l) => !l.ap)) return say("LAN", "gateway too", "not on Wi-Fi");
+    return say("Wi-Fi or LAN", "gateway too", during.length ? "signal steady" : "signal unknown");
   }
   if (fine.length) return say("Target", "others are fine");
   return signs.length ? say("Wi-Fi") : say("Unclear", "gateway not checked");

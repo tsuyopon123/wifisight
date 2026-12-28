@@ -552,6 +552,15 @@ try {
     await ev(`document.getElementById("tl-clear").click()`);
     await waitFor(`!window.__mock.history.includes("192.0.2.1")`);
     check("T9 cleared, and back to now", await ev(`document.getElementById("tl-next").disabled`), true);
+    // no link from the start: on macOS that may only mean no location access
+    const setIface = (v) => ev(`(() => { const s = document.getElementById("sel-iface"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    await ev(`window.__mock.link = null`);
+    await sleep(1200);
+    await setIface("en1");
+    const t = await ev("Date.now()");
+    await sleep(11000);
+    check("T10 a link never seen isn't recorded as missing", (await lines()).filter((r) => r.k === "link" && r.t > t).length, 0);
+    await setIface("");
   }
 
   // ───────── Windows: a scan returns the list from before it, and the radio scans on for up to 8 s ─────────

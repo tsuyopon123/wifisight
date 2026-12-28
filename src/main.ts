@@ -62,6 +62,7 @@ let linkGen = 0; // bumped when the interface / probe changes, so the switch isn
 let linkKnown = false; // the first answer after a reset only sets the baseline
 let linkLow: number | null = null; // weakest signal since the Timeline's last record of the link
 let linkRecorded = 0; // when that was
+let linkSeen = false; // since the last reset
 
 function passesFilters(t: Track, bands = true): boolean {
   return (!bands || state.bands.has(t.info.band)) && (state.showHidden || !t.info.hidden) && matchFilter(t, state.filter);
@@ -159,6 +160,7 @@ function resetLink() {
   linkGen++;
   linkKnown = false;
   linkLow = null;
+  linkSeen = false;
 }
 
 /** Tell the Timeline where its measurements come from, from now on. */
@@ -167,6 +169,9 @@ const recordSource = () =>
 
 /** For the Timeline: every few seconds, and at once when the AP changed. */
 function recordLink(l: LinkInfo | null, ev: LinkEvent | null) {
+  // macOS and Windows also say "no link" when they lack location access: believe it only after there was one
+  linkSeen ||= !!l;
+  if (!linkSeen && !/linux$/.test(state.probe && !api.isProbePage ? probeOs : state.os)) return;
   const t = Date.now();
   const ap = l && (apName(l.bssid) || l.bssid);
   if (ev) {

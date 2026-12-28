@@ -37,6 +37,8 @@ assert.deepEqual(brief(rec(600, { rssi: within(300, 330, -80, -55) as (s: number
 assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } })), ["300|325|Wi-Fi or LAN|gateway too · signal steady"]);
 // a wired probe has no signal
 assert.deepEqual(brief(rec(600, { rssi: () => null, targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } })), ["300|325|LAN|gateway too · not on Wi-Fi"]);
+// no record of the link (no location access): nothing is said about it
+assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } }).filter((r) => r.k !== "link")), ["300|325|Wi-Fi or LAN|gateway too · signal unknown"]);
 // one target alone, and a gateway that ignores pings now and then
 assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: () => 10, [WEB]: within(300, 330, null, 50) } })), ["300|325|Target|others are fine"]);
 assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: () => 10 } })), ["300|325|Target|beyond the gateway is fine"]);
