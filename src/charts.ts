@@ -1,3 +1,4 @@
+import type { CheckSample } from "./checks";
 import type { Band, Sample, Track } from "./types";
 import { cssVar, esc, ssidLabel, withAlpha } from "./util";
 
@@ -68,6 +69,32 @@ function rssiAxis(x: Ctx) {
   c.restore();
 }
 
+/** Vertical grid and clock times for the last `windowMs`. */
+function timeAxis(x: Ctx, now: number, windowMs: number) {
+  const { c } = x;
+  const t0 = now - windowMs;
+  const iw = x.w - PAD.l - PAD.r;
+  const xOf = (t: number) => PAD.l + ((t - t0) / windowMs) * iw;
+
+  c.textAlign = "center";
+  c.textBaseline = "top";
+  c.fillStyle = x.fg3;
+  const steps = 6;
+  for (let i = 0; i <= steps; i++) {
+    const t = t0 + (windowMs * i) / steps;
+    const px = xOf(t);
+    c.strokeStyle = x.line;
+    c.beginPath();
+    c.moveTo(px + 0.5, PAD.t);
+    c.lineTo(px + 0.5, x.h - PAD.b);
+    c.stroke();
+    const d = new Date(t);
+    c.textAlign = i === 0 ? "left" : i === steps ? "right" : "center";
+    c.fillText(d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), px, x.h - PAD.b + 6);
+  }
+  return { t0, iw, xOf };
+}
+
 // ───────────────────────── Signal over time ─────────────────────────
 
 export class ChartView {
@@ -100,27 +127,7 @@ export class ChartView {
     const x = setup(this.canvas);
     const { c } = x;
     rssiAxis(x);
-    const t0 = now - windowMs;
-    const iw = x.w - PAD.l - PAD.r;
-    const xOf = (t: number) => PAD.l + ((t - t0) / windowMs) * iw;
-
-    // time axis
-    c.textAlign = "center";
-    c.textBaseline = "top";
-    c.fillStyle = x.fg3;
-    const steps = 6;
-    for (let i = 0; i <= steps; i++) {
-      const t = t0 + (windowMs * i) / steps;
-      const px = xOf(t);
-      c.strokeStyle = x.line;
-      c.beginPath();
-      c.moveTo(px + 0.5, PAD.t);
-      c.lineTo(px + 0.5, x.h - PAD.b);
-      c.stroke();
-      const d = new Date(t);
-      c.textAlign = i === 0 ? "left" : i === steps ? "right" : "center";
-      c.fillText(d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), px, x.h - PAD.b + 6);
-    }
+    const { t0, iw, xOf } = timeAxis(x, now, windowMs);
 
     const ordered = tracks.filter((t) => !t.hidden).sort((a, b) => Number(a.info.bssid === selected) - Number(b.info.bssid === selected));
     c.save();
@@ -170,6 +177,74 @@ export class ChartView {
         hit: { bssid: t.info.bssid, html: `<b>${esc(ssidLabel(t.info))}</b><br>${t.info.bssid} · ch ${t.info.channel}<br>${t.info.rssiDbm} dBm (min ${t.minRssi} / max ${t.maxRssi})` },
       });
     }
+    c.restore();
+  }
+
+  /** Latency of the connectivity checks over time; ✕ along the top = no answer, one row per target. */
+  latency(series: { name: string; color: string; html: string; samples: CheckSample[] }[], now: number, windowMs: number) {
+    this.hits = [];
+    const x = setup(this.canvas);
+    const { c } = x;
+    // a gateway answers in 0.3 ms and a web server in 100: a fixed log scale shows both, and doesn't jump
+    const [lo, hi] = [0.2, 5000];
+    const row = Math.min(8, 40 / series.length);
+    const top = PAD.t + 6 + series.length * row; // below the rows of ✕
+    const yMs = (ms: number) => top + (1 - Math.log(Math.min(hi, Math.max(lo, ms)) / lo) / Math.log(hi / lo)) * (x.h - PAD.b - top);
+    c.textAlign = "right";
+    c.textBaseline = "middle";
+    for (const ms of [1, 10, 100, 1000]) {
+      c.strokeStyle = x.line;
+      c.beginPath();
+      c.moveTo(PAD.l, Math.round(yMs(ms)) + 0.5);
+      c.lineTo(x.w - PAD.r, Math.round(yMs(ms)) + 0.5);
+      c.stroke();
+      c.fillStyle = x.fg3;
+      c.fillText(String(ms), PAD.l - 6, yMs(ms));
+    }
+    const { t0, iw, xOf } = timeAxis(x, now, windowMs);
+    c.save();
+    c.beginPath();
+    c.rect(PAD.l, 0, iw, x.h - PAD.b);
+    c.clip();
+    series.forEach(({ name, color, html, samples }, i) => {
+      const pts = samples.filter((s) => s.t >= t0 - 15000);
+      const yOf = (s: CheckSample) => (s.ms == null ? PAD.t + 4 + i * row : yMs(s.ms));
+      // no line across a failure or a pause
+      const joined = (a?: CheckSample, b?: CheckSample) => a?.ms != null && b?.ms != null && b.t - a.t <= 20000;
+      c.strokeStyle = c.fillStyle = color;
+      c.lineWidth = 1.6;
+      c.lineJoin = "round";
+      c.beginPath();
+      pts.forEach((s, j) => {
+        if (joined(pts[j - 1], s)) c.lineTo(xOf(s.t), yOf(s));
+        else if (s.ms != null) c.moveTo(xOf(s.t), yOf(s));
+      });
+      c.stroke();
+      c.beginPath();
+      for (const s of pts) {
+        if (s.ms != null || s.error) continue;
+        const px = xOf(s.t), py = yOf(s);
+        c.moveTo(px - 3, py - 3);
+        c.lineTo(px + 3, py + 3);
+        c.moveTo(px + 3, py - 3);
+        c.lineTo(px - 3, py + 3);
+      }
+      c.stroke();
+      // a dot on the latest one, and on those without a line on either side
+      pts.forEach((s, j) => {
+        if (s.ms == null || (pts[j + 1] && (joined(pts[j - 1], s) || joined(s, pts[j + 1])))) return;
+        c.beginPath();
+        c.arc(xOf(s.t), yOf(s), pts[j + 1] ? 1.5 : 2.5, 0, Math.PI * 2);
+        c.fill();
+      });
+      this.hits.push({
+        test: (mx, my) => {
+          const d = Math.min(...pts.filter((s) => !s.error).map((s) => Math.hypot((xOf(s.t) - mx) * 0.5, yOf(s) - my)));
+          return d < 12 ? d : Infinity;
+        },
+        hit: { bssid: name, html },
+      });
+    });
     c.restore();
   }
 

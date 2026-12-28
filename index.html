@@ -12,6 +12,7 @@
         <div class="seg" id="mode-seg" role="group" aria-label="Mode">
           <button data-mode="scanner" class="on" aria-pressed="true" title="Scanner (⌘1 / Ctrl+1)">Scanner</button>
           <button data-mode="survey" aria-pressed="false" title="Survey (⌘2 / Ctrl+2)">Survey</button>
+          <button data-mode="checks" aria-pressed="false" title="Connectivity checks (⌘3 / Ctrl+3)">Checks</button>
         </div>
         <button id="btn-run" class="primary" title="Start / pause scanning (Space)">Pause</button>
         <label class="field">Interval
@@ -28,8 +29,8 @@
           <button data-band="5" class="on" aria-pressed="true">5</button>
           <button data-band="6" class="on" aria-pressed="true">6</button>
         </div>
-        <input id="filter" type="search" aria-label="Filter (see Help for the syntax)" placeholder="Filter  ch:36, sec:wpa3, band:6 …" title="Free text matches SSID / BSSID / vendor / AP. Keys: ch: band: sec: ssid: vendor: ap: phy: w: rssi:, comparisons like rssi&lt;-75. Space = AND, comma = OR, ! = NOT. Help (?) lists them all." />
-        <label class="check" title="Include networks that hide their SSID"><input type="checkbox" id="chk-hidden" checked /> hidden SSIDs</label>
+        <input id="filter" class="bss-only" type="search" aria-label="Filter (see Help for the syntax)" placeholder="Filter  ch:36, sec:wpa3, band:6 …" title="Free text matches SSID / BSSID / vendor / AP. Keys: ch: band: sec: ssid: vendor: ap: phy: w: rssi:, comparisons like rssi&lt;-75. Space = AND, comma = OR, ! = NOT. Help (?) lists them all." />
+        <label class="check bss-only" title="Include networks that hide their SSID"><input type="checkbox" id="chk-hidden" checked /> hidden SSIDs</label>
         <label class="check scanner-only"><input type="checkbox" id="chk-stale" /> only current</label>
         <label class="check scanner-only"><input type="checkbox" id="chk-charts" checked /> charts</label>
       </div>
@@ -127,6 +128,7 @@
               <span id="sv-eta" class="sv-eta" title="Scans / point × the scan interval in the toolbar"></span>
             </span>
           </label>
+          <label class="check" title="After the scans of a point, scanning stops for a few seconds to measure latency and loss: 5 pings per ping target, but one query per DNS or HTTP target, so its loss is 0% or 100%. The targets are in the Checks tab."><input type="checkbox" id="sv-checks" /> Also measure latency and loss</label>
           <label class="check"><input type="checkbox" id="sv-beep" /> Beep when a point is done</label>
         </section>
         <section class="sv-sec">
@@ -138,8 +140,11 @@
               <option value="cci">Co-channel APs (≥ −82 dBm)</option>
               <option value="snr">SNR (where noise is reported)</option>
               <option value="channel">Strongest channel</option>
+              <option value="latency">Latency</option>
+              <option value="loss">Packet loss</option>
             </select>
           </label>
+          <label class="sv-row" id="sv-target-row" hidden><span>Target</span><select id="sv-target"></select></label>
           <label class="sv-row"><span>SSID</span><select id="sv-ssid"></select></label>
           <div class="sv-row"><span>Band</span>
             <div class="seg" id="sv-band" role="group" aria-label="Band">
@@ -183,9 +188,55 @@
       </aside>
     </main>
 
+    <main id="checks" hidden>
+      <section id="checks-main">
+        <table class="mini" id="checks-table">
+          <thead><tr><th>Target</th><th class="num">Now</th><th class="num">Median, 60 s</th><th class="num">Loss, 60 s</th><th>Result</th><th aria-label="Remove"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="checks-scan" class="hint" hidden>* Scans add delay and loss: pause or use a longer interval.</p>
+        <div class="tabs">
+          <h4>Latency, ms</h4>
+          <div class="spacer"></div>
+          <label class="field small">History
+            <select id="checks-history">
+              <option value="60000">1 min</option>
+              <option value="300000" selected>5 min</option>
+              <option value="900000">15 min</option>
+              <option value="3600000">60 min</option>
+            </select>
+          </label>
+        </div>
+        <div class="canvas-wrap"><canvas id="checks-chart" role="img" aria-label="Latency of each target over time"></canvas><div class="tooltip" id="checks-tip" hidden></div></div>
+        <div id="checks-empty" class="empty" hidden></div>
+      </section>
+      <aside id="checks-side">
+        <label class="check"><input type="checkbox" id="chk-checks" /> Check every 5 s</label>
+        <form id="check-add" novalidate>
+          <h4>Add a target</h4>
+          <label for="check-kind">Check</label>
+          <select id="check-kind">
+            <option value="ping4">Ping, IPv4</option>
+            <option value="ping6">Ping, IPv6</option>
+            <option value="dns">DNS lookup</option>
+            <option value="http">HTTP request</option>
+          </select>
+          <label for="check-host" id="check-host-label">Host</label>
+          <input type="text" id="check-host" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <label for="check-record" class="dns-only" hidden>Record</label>
+          <select id="check-record" class="dns-only" hidden></select>
+          <label for="check-server" class="dns-only" hidden>Server</label>
+          <input type="text" id="check-server" class="dns-only" placeholder="OS default" autocomplete="off" autocapitalize="off" spellcheck="false" hidden />
+          <p id="check-error" role="alert" hidden></p>
+          <p id="check-full" class="hint" hidden>10 targets at most.</p>
+          <button id="check-submit" class="primary">Add</button>
+        </form>
+      </aside>
+    </main>
+
     <footer class="statusbar">
       <span><span id="st-platform"></span><button type="button" id="st-update" class="st-link" title="Open Settings to update" hidden></button></span>
-      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button><button type="button" id="st-changes" class="st-link" title="AP change log" hidden></button></span>
+      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button><button type="button" id="st-changes" class="st-link" title="AP change log" hidden></button><button type="button" id="st-checks" class="st-link" title="Open Checks" hidden></button></span>
       <span id="st-count"></span>
       <span id="st-warn" class="warn"></span>
     </footer>
@@ -237,7 +288,7 @@
         <h3>Everywhere</h3>
         <dl>
           <dt><kbd>Space</kbd></dt><dd>Start / pause scanning</dd>
-          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd></dt><dd>Scanner / Survey (Ctrl on Windows / Linux)</dd>
+          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd></dt><dd>Scanner / Survey / Checks (Ctrl on Windows / Linux)</dd>
           <dt><kbd>?</kbd></dt><dd>This help</dd>
         </dl>
         <h3>Scanner</h3>

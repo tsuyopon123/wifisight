@@ -22,11 +22,16 @@ const MOCK = `(() => {
     convertFileSrc: (p) => p,
     async invoke(cmd, args) {
       switch (cmd) {
-        case "platform_info": return { os: "macos", arch: "aarch64", version: "e2e", locationStatus: null, ouiEntries: 1, installable: false };
+        case "platform_info": return { os: window.__os ?? "macos", arch: "aarch64", version: "e2e", locationStatus: null, ouiEntries: 1, installable: false };
         case "list_interfaces": return [{ id: "en0", name: "en0", description: "", mac: null }, { id: "en1", name: "en1", description: "", mac: null }];
         case "scan": {
           const iface = (args && args.iface) || "en0";
-          const rssi = m.rssi[iface]; // what the radio hears where the scan started
+          let rssi = m.rssi[iface]; // what the radio hears where the scan started
+          if (window.__os === "windows") { // returns the list from before; the scan takes 3 s
+            m.list ??= rssi;
+            rssi = m.list;
+            if (!m.scanning) m.scanning = setTimeout(() => { m.list = m.rssi[iface]; m.scanning = 0; }, 3000);
+          }
           m.busy = true;
           await sleep(m.delay);
           m.busy = false;
@@ -36,6 +41,16 @@ const MOCK = `(() => {
           return { timestampMs: Date.now() + m.skew, interface: iface, bss: [{ ...bss(rssi), ...m.over }, ...Array.from({ length: m.extra }, (_, i) => ({ ...bss(-60), bssid: "02:00:00:00:00:" + i.toString(16).padStart(2, "0") }))], warnings: m.stale ? ["scan failed (mock); showing cached results"] : [] };
         }
         case "link_info": return m.link;
+        case "net_check": {
+          // while a survey point is checked (5 pings) no scan may run
+          if (args.count > 1) { m.checking = (m.checking ?? 0) + 1; m.overlap ||= !!m.busy; }
+          const scans = m.scans;
+          await sleep(args.count > 1 ? (args.target.startsWith("dns") ? 400 : 700) : 20); // dns, second in the list, answers first
+          if (args.count > 1) { m.checking--; m.overlap ||= !!m.busy || m.scans !== scans; }
+          if (args.target.startsWith("http")) throw "probe p: HTTP 400: bad target";
+          const ms = args.target.startsWith("dns") || m.down ? null : 12;
+          return { ok: ms != null, ms: ms == null ? [null] : Array.from({ length: args.count }, (_, i) => (i === 1 ? null : ms)), detail: ms == null ? "NXDOMAIN" : "10.0.0.1" };
+        }
         case "autosave_read": return m.autosave;
         case "autosave_write": m.autosave = args.contents; return null;
         default:
@@ -72,21 +87,24 @@ try {
   await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
   await send("Page.navigate", { url: base });
   await waitFor("window.__mock && window.__mock.scans > 0", 15000);
-  await ev(`document.querySelector('#mode-seg button[data-mode="survey"]').click()`);
-  await ev(`(async () => {
-    const c = document.createElement("canvas");
-    c.width = 800; c.height = 600;
-    const g = c.getContext("2d");
-    g.fillStyle = "#fff"; g.fillRect(0, 0, 800, 600); g.strokeRect(10, 10, 780, 580);
-    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
-    const dt = new DataTransfer();
-    dt.items.add(new File([blob], "hall.png", { type: "image/png" }));
-    const input = document.getElementById("sv-file-plan");
-    input.files = dt.files;
-    input.dispatchEvent(new Event("change"));
-  })()`);
-  await waitFor(`!document.getElementById("sv-zoom").hidden && !!window.__mock.autosave`);
-  await sleep(200);
+  const openPlan = async () => {
+    await ev(`document.querySelector('#mode-seg button[data-mode="survey"]').click()`);
+    await ev(`(async () => {
+      const c = document.createElement("canvas");
+      c.width = 800; c.height = 600;
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, 800, 600); g.strokeRect(10, 10, 780, 580);
+      const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], "hall.png", { type: "image/png" }));
+      const input = document.getElementById("sv-file-plan");
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change"));
+    })()`);
+    await waitFor(`!document.getElementById("sv-zoom").hidden && !!window.__mock.autosave`);
+    await sleep(200);
+  };
+  await openPlan();
 
   const scaleText = () => ev(`document.getElementById("sv-scale-text").textContent`);
   async function setScale(metres) {
@@ -251,6 +269,161 @@ try {
     await ev(`window.__mock.delay = 300`);
   }
 
+  // ───────── connectivity checks ─────────
+  {
+    const text = (id) => ev(`document.getElementById("${id}").textContent`);
+    const set = (id, v) => ev(`(() => { const i = document.getElementById("${id}"); typeof ${JSON.stringify(v)} === "boolean" ? (i.checked = ${JSON.stringify(v)}) : (i.value = ${JSON.stringify(v)}); i.dispatchEvent(new Event("change")); })()`);
+    check("E1 off by default", await ev(`document.getElementById("st-checks").hidden`), true);
+    const tabShown = () => ev(`["main", "survey", "checks"].filter((id) => !document.getElementById(id).hidden).join()`);
+    const key = async (k) => {
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: `Digit${k}`, windowsVirtualKeyCode: 48 + +k, modifiers: 2 });
+      await sleep(100);
+      return tabShown();
+    };
+    check("E1b the tab opens with Ctrl+3 and offers to start", [await key("3"), await ev(`!!document.getElementById("checks-start").offsetParent && !!document.getElementById("checks-table").offsetParent && !document.getElementById("checks-chart").offsetParent`)].join(), "checks,true");
+    await ev(`document.getElementById("checks-start").click()`);
+    check("E1c started", await ev(`[document.getElementById("chk-checks").checked, localStorage.getItem("wifisight.checks")].join()`), "true,1");
+    check("E1d back with Ctrl+2", await key("2"), "survey");
+    // the list: × removes, the form adds
+    const clear = () => ev(`(() => { for (let b; (b = document.querySelector("#checks-table [data-remove]")); ) b.click(); })()`);
+    const add = (kind, host, record = "A", server = "") => ev(`(() => {
+      const put = (id, v) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event("change")); };
+      put("check-kind", "${kind}"); put("check-record", "${record}"); put("check-host", "${host}"); put("check-server", "${server}");
+      document.getElementById("check-submit").click();
+      return document.getElementById("check-error").textContent;
+    })()`);
+    const saved = () => ev(`localStorage.getItem("wifisight.checkTargets")`);
+    const targets = [["ping4", "gateway"], ["dns", "<b>x", "AAAA", "@gateway"], ["http", "y"]];
+    await key("3");
+    check("E1e every default has a row", await ev(`document.querySelectorAll("#checks-table tbody tr").length`), 7);
+    await clear();
+    check("E1f all removed: the defaults are offered", [await saved(), await ev(`document.getElementById("checks-defaults").offsetParent != null`)].join(), ",true");
+    for (const t of targets) await add(...t);
+    check("E1g added and saved", await saved(), "ping4 gateway\ndns <b>x AAAA @gateway\nhttp http://y/");
+    check("E1h refused", [await add("ping4", ""), await add("ping4", "gateway"), await add("http", "http://")].join("|"), "Enter a target.|Already in the list.|Not a valid URL.");
+    const shows = (kind) => ev(`(() => { const e = document.getElementById("check-kind"); e.value = "${kind}"; e.dispatchEvent(new Event("change")); return ["check-record", "check-server"].map((id) => document.getElementById(id).offsetParent != null).join(); })()`);
+    check("E1i record and server are for DNS only", [await shows("dns"), await shows("ping6")].join("|"), "true,true|false,false");
+    await key("2");
+    await waitFor(`document.getElementById("st-checks").textContent.includes("/")`, 3000);
+    await sleep(100);
+    check("E2 status bar", await text("st-checks"), "checks 1/3 OK");
+    await ev(`document.getElementById("st-checks").click()`);
+    await sleep(100);
+    check("E2b which opens the tab; what is only for networks steps aside", [await tabShown(), await ev(`["filter", "band-filter", "btn-menu"].some((id) => document.getElementById(id).offsetParent)`)].join(), "checks,false");
+    const rows = await ev(`[...document.querySelectorAll("#checks-table tbody tr")].map((tr) => [...tr.cells].map((td) => td.textContent.replace("*", "")).join("|")).join("\\n")`);
+    check("E3 results, escaped; one that can't run isn't a loss", rows, "ping4 gateway|12 ms|12 ms|0%|10.0.0.1|×\ndns <b>x AAAA @gateway|failed|–|100%|NXDOMAIN|×\nhttp://y/|–|–|–|bad target|×");
+    check("E3a the rows stay when results come in, so a click on × isn't lost", await ev(`(async () => {
+      const b = document.querySelector("#checks-table [data-remove]");
+      window.__mock.down = true;
+      document.getElementById("chk-checks").click();
+      document.getElementById("chk-checks").click();
+      await new Promise((r) => setTimeout(r, 200));
+      window.__mock.down = false;
+      return [document.querySelector("#checks-table .warn").textContent, b.isConnected].join();
+    })()`), "failed,true");
+    // the line of the first target and the ✕ of the second are drawn in the colours of the table
+    check("E3b graph", await ev(`(() => {
+      const cv = document.getElementById("checks-chart"), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+      return [...document.querySelectorAll("#checks-table .swatch")].map((e) => { const [r, g, b] = getComputedStyle(e).color.match(/\\d+/g).map(Number); for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 12) return true; return false; }).join();
+    })()`), "true,true,false");
+    // fail, answer, fail; every edit of the list checks again, and keeps the results of the targets that stay
+    for (const down of [true, false, true]) {
+      await ev(`window.__mock.down = ${down}`);
+      if (down) await ev(`document.querySelector('[data-remove="http http://y/"]').click()`);
+      else await add("http", "y");
+      await sleep(150);
+    }
+    const loss = await ev(`parseInt(document.querySelector("#checks-table tbody tr").cells[3].textContent)`);
+    check("E3c editing the list keeps the results of the others", loss > 0 && loss < 100, true);
+    check("E3d both failures and the single answer between them are drawn", await ev(`(() => {
+      const cv = document.getElementById("checks-chart"), k = devicePixelRatio, data = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+      const [ping, dns] = [...document.querySelectorAll("#checks-table .swatch")].map((e) => getComputedStyle(e).color.match(/\\d+/g).map(Number));
+      const drawn = (c, from, to) => { for (let i = from * k * cv.width * 4; i < to * k * cv.width * 4; i += 4) if (data[i + 3] > 200 && c.every((v, j) => Math.abs(data[i + j] - v) < 5)) return true; return false; };
+      return [drawn(ping, 0, 34), drawn(dns, 0, 34), drawn(ping, 40, cv.height / k)].join();
+    })()`), "true,true,true");
+    await set("chk-checks", false);
+    check("E3e switched on again an hour later, the old results aren't shown as current", await ev(`(() => {
+      const now = Date.now, on = document.getElementById("chk-checks");
+      Date.now = () => now() + 3600e3;
+      try { on.click(); return document.getElementById("st-checks").textContent + document.querySelector("#checks-table tbody tr").cells[1].textContent; } finally { Date.now = now; }
+    })()`), "checks……");
+    await ev(`window.__mock.down = false`);
+    await clear();
+    for (const t of targets) await add(...t);
+    await key("2");
+    await set("chk-checks", false);
+
+    const points = () => ev(`JSON.parse(window.__mock.autosave).points`);
+    const scansGoOn = async () => {
+      const n = await ev("window.__mock.scans");
+      return waitFor(`window.__mock.scans > ${n + 1}`, 5000).then(() => true, () => false);
+    };
+    const MEASURING = `document.getElementById("sv-status").textContent.includes("Measuring point")`;
+    const measured = () => waitFor(`!${MEASURING}`, 8000);
+    const n0 = (await points()).length;
+    await set("sv-checks", true);
+    await click(await planPoint(0.15, 0.85));
+    await waitFor(`window.__mock.checking`, 5000);
+    check("E4 banner while checking", (await ev(`document.getElementById("sv-status").textContent`)).includes("Measuring latency and loss"), true);
+    await measured();
+    check("E5 median and loss saved with the point", JSON.stringify((await points())[n0].checks), JSON.stringify({ "ping4 gateway": { ms: 12, loss: 0.2 }, "dns <b>x AAAA @gateway": { ms: null, loss: 1 } }));
+    await sleep(700); // the next scan clears the status bar, not this
+    check("E6 the one that failed to run is reported", await ev(`document.querySelector("#sv-status .msg").innerText`), `Point #${n0 + 1} has no result for some checks\nhttp://y/: bad target`);
+    await ev(`document.querySelector('#sv-status [data-st="keep"]').click()`);
+    check("E7 no scan during the checks, scans go on after", [await ev("!!window.__mock.overlap"), await scansGoOn()].join(), "false,true");
+    await set("sv-metric", "loss");
+    check("E8 loss map", [await text("sv-target"), await ev(`[...document.querySelectorAll("#sv-points .val")].pop().textContent`)].join("|"), "ping4 gatewaydns <b>x AAAA @gateway|20%");
+    await set("sv-metric", "latency");
+    await set("sv-target", "dns <b>x AAAA @gateway");
+    check("E8b no answer is the worst latency, not a gap", await ev(`(() => {
+      const v = [...document.querySelectorAll("#sv-points .val")].pop();
+      const i = document.createElement("i");
+      i.style.background = getComputedStyle(document.documentElement).getPropertyValue("--bad");
+      return v.textContent + "|" + (v.querySelector(".lvl").style.background === i.style.background);
+    })()`), "no answer|true");
+    await set("sv-metric", "signal");
+
+    // the checks took a while: Instant must wait for a new scan at the next spot, not take the one from before them
+    const n = await ev(`document.getElementById("sv-n").value`);
+    await set("sv-n", "0");
+    await ev(`window.__mock.delay = 800`);
+    await click(await planPoint(0.5, 0.85));
+    await waitFor(`window.__mock.checking`, 5000);
+    await set("sv-checks", false);
+    await waitFor(`!window.__mock.checking`, 5000);
+    await sleep(150);
+    await click(await planPoint(0.6, 0.85));
+    check("E8c Instant waits for a scan taken after the checks", await ev(MEASURING), true);
+    await measured();
+    // re-measured without the checks: the earlier results stay
+    const before = (await points())[n0].checks;
+    await ev(`document.querySelectorAll("#sv-points [data-remeasure]")[${n0}].click()`);
+    await measured();
+    const again = (await points())[n0];
+    check("E8d re-measuring without them keeps the earlier checks, marked as older", [JSON.stringify(again.checks), again.checksT < again.t].join("|"), `${JSON.stringify(before)}|true`);
+    await ev(`window.__mock.delay = 300`);
+    await set("sv-n", n);
+    await set("sv-checks", true);
+
+    await click(await planPoint(0.85, 0.85));
+    await waitFor(`window.__mock.checking`, 5000);
+    await ev(`document.querySelector('#sv-status [data-st="cancel"]').click()`);
+    const p = (await points())[n0 + 3];
+    check("E9 cancelled: the scans stay, scanning goes on", [p.scans, p.checks, await scansGoOn()].join(), "1,,true");
+    await click(await planPoint(0.85, 0.1));
+    await waitFor(`window.__mock.checking`, 5000);
+    await ev(`document.getElementById("btn-run").click()`); // pause
+    await measured();
+    check("E10 paused meanwhile: finished, and still paused", [!!(await points())[n0 + 4].checks, await scansGoOn()].join(), "true,false");
+    await ev(`document.getElementById("btn-run").click()`);
+    check("E11 resumes", await scansGoOn(), true);
+    const banner = () => ev(`document.getElementById("sv-status").hidden`);
+    const shown = await banner();
+    await undo();
+    check("E12 undoing the point takes its banner along", [shown, await banner()].join(), "false,true");
+    await set("sv-checks", false);
+  }
+
   // ───────── link poll: roaming log ─────────
   {
     check("L1 nothing logged while the AP stays (interface switches included)", await ev(`document.getElementById("st-roams").hidden`), true);
@@ -327,6 +500,24 @@ try {
     check("C10 only cached results: says that it can't tell", await text("st-changes"), "No AP changes (not recording)");
   }
 
+  // ───────── Windows: a scan returns the list from before it, and the radio scans on for up to 8 s ─────────
+  {
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__os = "windows"; localStorage.setItem("wifisight.svChecks", "1"); localStorage.setItem("wifisight.checkTargets", "ping4 gateway")` });
+    await send("Page.navigate", { url: base });
+    await waitFor("window.__mock && window.__mock.scans > 1", 15000);
+    await openPlan();
+    const t = Date.now();
+    await click(await planPoint(0.3, 0.3));
+    await waitFor(`window.__mock.checking`, 12000);
+    check("W1 the checks wait out the scan", Date.now() - t > 4000, true);
+    await ev(`window.__mock.rssi.en0 = -80`); // on the way to the next spot
+    await waitFor(`document.getElementById("sv-status").hidden`, 5000);
+    const n = await ev("window.__mock.scans");
+    await waitFor(`window.__mock.scans > ${n + 2}`, 5000);
+    await click(await planPoint(0.7, 0.3));
+    await waitFor(`JSON.parse(window.__mock.autosave).points.filter((p) => p.scans > 0).length > 1`, 15000);
+    check("W2 Instant after the checks doesn't take the list from before them", await ev(`JSON.parse(window.__mock.autosave).points.map((p) => p.rssi["${BSSID}"])`).then(JSON.stringify), "[-50,-80]");
+  }
 } catch (e) {
   failed++;
   console.error(e);
