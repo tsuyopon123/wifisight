@@ -193,9 +193,9 @@ function renderRoams() {
 
 /** Why an empty AP change log says nothing right now; "" while it is recording. */
 function notRecording(): string {
-  if (state.mode === "survey") return "Not recording in Survey: APs come and go as you walk.";
+  if (state.mode === "survey") return "Not recording in Survey.";
   if (!state.running) return "Not recording while paused.";
-  return recording(watcher, Date.now()) ? "" : "Not recording: waiting for new scan results.";
+  return recording(watcher, Date.now()) ? "" : "Not recording: no new scans.";
 }
 
 /** An event is logged once it is certain but carries the time it began, so keep the log sorted. */

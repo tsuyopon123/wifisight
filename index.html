@@ -296,10 +296,10 @@
     <dialog id="dlg-changes" aria-labelledby="dlg-changes-title">
       <form method="dialog">
         <h2 id="dlg-changes-title">AP change log</h2>
-        <p>APs that appear, disappear or change SSID, channel, width or security while the Scanner runs. For a computer or probe that stays in one place: it starts over after a pause, takes what it hears in the first minutes (3 in Realtime) as already there, leaves out APs weaker than −75 dBm, and logs a change once it has held for one to two minutes. An AP that the scans often miss, or that is new, is reported as lost later: after up to 6 minutes in Realtime, or 20 at the 30 s interval.</p>
+        <p title="Keep the computer or probe in one place. The log starts over after a pause or a survey, and APs heard in the first minutes count as already there. A lost AP can take up to 6 min to show in Realtime, 20 min at the 30 s interval.">Logs APs at −75 dBm or stronger; changes take 1–2 min to show, lost APs longer.</p>
         <p id="changes-note" class="changes-note" role="status"></p>
         <label class="field changes-watch">Watch
-          <input type="text" id="changes-watch" placeholder="All APs. Filter syntax, e.g. ssid:techconf" spellcheck="false" title="Show only changes of BSSs that match this filter (same syntax as the main filter). With your own SSID here, it also shows other BSSIDs that start using it." />
+          <input type="text" id="changes-watch" placeholder="All APs, or a filter like ssid:techconf" spellcheck="false" title="Same syntax as the main filter. Your own SSID also shows unknown BSSIDs that start using it." />
         </label>
         <div class="roams-wrap">
           <table class="mini" id="changes-table">
