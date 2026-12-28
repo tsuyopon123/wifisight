@@ -296,6 +296,10 @@ const trackJson = (t: Track) => ({ firstSeen: t.firstSeen, lastSeen: t.lastSeen,
 
 function bind() {
   bindWindow();
+  // a click on text that can't be selected leaves the old selection, and the details pane waits for it to go
+  document.addEventListener("mousedown", (e) => {
+    if (!e.button && !(e.target as HTMLElement).closest(SELECTABLE)) getSelection()?.removeAllRanges();
+  });
   bindToolbar();
   bindTable();
   bindChart();

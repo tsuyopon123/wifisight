@@ -276,6 +276,11 @@ try {
     await sleep(50);
     check("S1 header focused after sorting", await ev(`document.activeElement.matches("#bss-table th")`), true);
     check("S2 rescan keeps the list scrolled", await ev(`(({ scrollTop, scrollLeft }) => [scrollTop, scrollLeft])(document.getElementById("table-wrap"))`).then(JSON.stringify), "[400,300]");
+    // the details pane isn't redrawn while text in it is selected: a click elsewhere has to end that
+    await ev(`document.querySelector("#bss-table tbody tr[data-bssid]").click()`);
+    await ev(`getSelection().selectAllChildren(document.querySelector("#details .sub"))`);
+    await click(await ev(`(() => { const r = document.getElementById("st-count").getBoundingClientRect(); return { x: r.left + 5, y: r.top + r.height / 2 }; })()`));
+    check("S3 a click outside the details clears the selection in it", await ev(`getSelection().isCollapsed`), true);
   }
 
   // ───────── without Tauri (the page a probe serves): menus are HTML ─────────
