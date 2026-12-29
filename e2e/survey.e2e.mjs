@@ -84,7 +84,7 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
+  const { identifier: mockId } = await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
   await send("Page.navigate", { url: base });
   await waitFor("window.__mock && window.__mock.scans > 0", 15000);
   const openPlan = async () => {
@@ -453,6 +453,11 @@ try {
     await sleep(50);
     check("S1 header focused after sorting", await ev(`document.activeElement.matches("#bss-table th")`), true);
     check("S2 rescan keeps the list scrolled", await ev(`(({ scrollTop, scrollLeft }) => [scrollTop, scrollLeft])(document.getElementById("table-wrap"))`).then(JSON.stringify), "[400,300]");
+    // the details pane isn't redrawn while text in it is selected: a click elsewhere has to end that
+    await ev(`document.querySelector("#bss-table tbody tr[data-bssid]").click()`);
+    await ev(`getSelection().selectAllChildren(document.querySelector("#details .sub"))`);
+    await click(await ev(`(() => { const r = document.getElementById("st-count").getBoundingClientRect(); return { x: r.left + 5, y: r.top + r.height / 2 }; })()`));
+    check("S3 a click outside the details clears the selection in it", await ev(`getSelection().isCollapsed`), true);
   }
 
   // ───────── scanner: AP change log ─────────
@@ -521,6 +526,42 @@ try {
     await click(await planPoint(0.7, 0.3));
     await waitFor(`JSON.parse(window.__mock.autosave).points.filter((p) => p.scans > 0).length > 1`, 15000);
     check("W2 Instant after the checks doesn't take the list from before them", await ev(`JSON.parse(window.__mock.autosave).points.map((p) => p.rssi["${BSSID}"])`).then(JSON.stringify), "[-50,-80]");
+  }
+
+  // ───────── without Tauri (the page a probe serves): menus are HTML ─────────
+  {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: mockId });
+    await send("Page.navigate", { url: base });
+    await waitFor(`!window.__mock && document.getElementById("st-platform")?.textContent.startsWith("browser")`);
+    const at = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const menu = () => ev(`[...document.querySelectorAll(".menu-pop button")].map((b) => (b.ariaChecked === "true" ? "✓" : "") + b.textContent).join("|")`);
+    const view = await at("#btn-view");
+    await click(view);
+    check("M1 View menu", await menu(), "✓Hidden SSIDs|Only Current Networks|✓Charts");
+    await click(await at(".menu-pop button:last-child"));
+    check("M2 picking an item closes the menu and acts", [await menu(), await ev(`document.getElementById("bottom").hidden`)].join(), ",true");
+    await click(view);
+    check("M3 the check mark follows", await menu(), "✓Hidden SSIDs|Only Current Networks|Charts");
+    await click(view);
+    check("M4 a second click on the button closes it", await menu(), "");
+    await click(view);
+    await click({ x: 400, y: 400 });
+    check("M5 a click elsewhere closes it", await menu(), "");
+    await click(await at("#btn-menu"));
+    await click(await at(".menu-pop button:last-child"));
+    check("M6 Clear Session asks first, with Cancel focused", await ev(`document.getElementById("dlg-clear").open && document.activeElement.value`), "cancel");
+    await click(await at("#dlg-clear .danger-solid"));
+    await sleep(100);
+    check("M6b a later Esc can't repeat the Clear", await ev(`(({ open, returnValue }) => [open, returnValue].join())(document.getElementById("dlg-clear"))`), "false,");
+    const dragged = (button) =>
+      ev(`(() => {
+        const rz = document.querySelector("#bss-table th .rz"), th = rz.parentElement;
+        const at = (type, target, x) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: ${button}, clientX: x }));
+        at("mousedown", rz, 100), at("mousemove", window, 160), at("mouseup", window, 160);
+        return !!th.style.width;
+      })()`);
+    check("M7 the right button doesn't resize a column", await dragged(2), false);
+    check("M8 the left button does", await dragged(0), true);
   }
 } catch (e) {
   failed++;

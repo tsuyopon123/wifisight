@@ -17,7 +17,7 @@ interface Ctx {
   fg2: string;
   fg3: string;
   line: string;
-  bg3: string;
+  bg2: string;
   accent: string;
 }
 
@@ -38,7 +38,7 @@ function setup(canvas: HTMLCanvasElement): Ctx {
   const v = getComputedStyle(document.documentElement);
   const g = (k: string) => v.getPropertyValue(k).trim();
   c.font = "11px " + g("--sans");
-  return { c, w, h, fg: g("--fg"), fg2: g("--fg-2"), fg3: g("--fg-3"), line: g("--line"), bg3: g("--bg-3"), accent: g("--accent") };
+  return { c, w, h, fg: g("--fg"), fg2: g("--fg-2"), fg3: g("--fg-3"), line: g("--line"), bg2: g("--bg-2"), accent: g("--accent") };
 }
 
 function yOf(x: Ctx, rssi: number) {
@@ -270,7 +270,7 @@ export class ChartView {
       };
       shade(5250, 5330, "W53 (DFS)", 0.07);
       shade(5490, 5730, "W56 (DFS)", 0.07);
-      c.fillStyle = x.bg3;
+      c.fillStyle = x.bg2;
       c.fillRect(xOf(5330), PAD.t, xOf(5490) - xOf(5330), x.h - PAD.t - PAD.b);
     }
     rssiAxis(x);
@@ -375,7 +375,7 @@ export class ChartView {
         const px = l + i * bw;
         const base = y0 + 14 + ih;
         const bh = d.util >= 0 ? Math.max(1, (d.util / 100) * ih) : 0;
-        c.fillStyle = x.bg3;
+        c.fillStyle = x.bg2;
         c.fillRect(px + 1, y0 + 14, bw - 2, ih);
         c.fillStyle = `hsl(${120 - Math.min(d.util, 100) * 1.2} 75% 50%)`;
         c.fillRect(px + 1, base - bh, bw - 2, bh);
