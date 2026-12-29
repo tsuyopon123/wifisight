@@ -32,7 +32,11 @@ export function renderLoad(el: HTMLElement, shown: Track[], heard: Track[]) {
   const all = channelLoads(shown);
   const you = channelLoads(heard).filter((d) => d.connected);
   const yours = you
-    .map((d) => `<b${d.pct == null ? "" : ` data-level="${levelOf(d.pct)}"`}>${d.pct == null ? "No data" : WORD[levelOf(d.pct)]}</b> <span>${d.band} GHz ch ${d.ch}${d.pct == null ? "" : ` · ${Math.round(d.pct)}%`}</span>`)
+    .map((d) =>
+      d.pct == null
+        ? `<b class="ld-nodata" title="No AP on this channel reports its load">No data</b> <span>${d.band} GHz ch ${d.ch} · ${d.bss} BSS on this channel</span>`
+        : `<b data-level="${levelOf(d.pct)}">${WORD[levelOf(d.pct)]}</b> <span>${d.band} GHz ch ${d.ch} · ${Math.round(d.pct)}%</span>`,
+    )
     .join(" ");
   setHtml(
     el,

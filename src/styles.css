@@ -580,6 +580,11 @@ body:not(.mode-survey) #btn-run.paused {
   font-weight: 600;
   color: var(--fg);
 }
+/* not a verdict: no swatch, and quieter than Clear / Busy / Congested */
+.ld-yours .ld-nodata {
+  font-size: inherit;
+  color: var(--fg-3);
+}
 .ld-key {
   display: flex;
   gap: 14px;

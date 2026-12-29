@@ -6,7 +6,7 @@ import { launch, sleep } from "./harness.mjs";
 const BSSID = "aa:bb:cc:dd:ee:01";
 
 const MOCK = `(() => {
-  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, load: null,
+  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, load: null, connected: false,
     link: { bssid: "${BSSID}", ssid: "event-net", rssiDbm: -70, txMbps: 866.7, rxMbps: null, mcs: 11, nss: 2 } });
   const bss = (rssi) => ({ bssid: "${BSSID}", ssid: "event-net", hidden: false, vendor: null, locallyAdministered: false, apName: "hall-1", model: null,
     band: "5", freqMhz: 5180, channel: 36, centerChannel: 36, centerFreqMhz: 5180, widthMhz: 20, freqLowMhz: 5170, freqHighMhz: 5190,
@@ -14,7 +14,7 @@ const MOCK = `(() => {
     basicRates: [], supportedRates: [], security: { label: "WPA2-Personal", akms: ["PSK"], pairwise: ["CCMP"], group: "CCMP", groupMgmt: null, pmf: "disabled", wpa1: false, rsn: true },
     beaconIntervalTu: 100, capability: null, country: "JP", bssLoad: m.load == null ? null : { stationCount: 1, channelUtilizationPct: m.load, availableAdmissionCapacity: 0 }, bssColor: null, txPowerDbm: null,
     features: { rrm11k: false, ft11r: false, bssTransition11v: false, wmm: true, wps: false, passpoint: false, interworking: false, oweTransition: false, mbo: false, multipleBssid: false, multiLink: false, twtRequired: false },
-    roamingConsortium: [], vendorIes: [], ies: [], ageMs: null, connected: m.load != null });
+    roamingConsortium: [], vendorIes: [], ies: [], ageMs: null, connected: m.connected });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 0,
@@ -286,12 +286,15 @@ try {
   // ───────── Utilization tab ─────────
   {
     // the channel in words, and a click on it selects the AP that reported it
-    await ev(`(() => { const m = window.__mock; m.extra = 0; m.load = 84; m.rssi.en0 = m.rssi.en1 = -50; document.querySelector('#tabs [data-tab="load"]').click(); })()`);
+    await ev(`(() => { const m = window.__mock; m.extra = 0; m.load = 84; m.connected = true; m.rssi.en0 = m.rssi.en1 = -50; document.querySelector('#tabs [data-tab="load"]').click(); })()`);
     await waitFor(`document.querySelector('.ld-row[data-level="congested"]')`);
     check("U1 a busy channel is named", await ev(`document.querySelector(".ld-row .ld-word").textContent + " " + document.querySelector(".ld-row .ld-pct").textContent`), "Congested 84%");
     check("U2 the connected channel comes first", await ev(`document.querySelector(".ld-yours b").textContent`), "Congested");
     await ev(`document.querySelector(".ld-row").click()`);
     check("U3 a click selects the reporting AP", await ev(`document.querySelector("#bss-table tr.sel")?.dataset.bssid`), BSSID);
+    await ev(`window.__mock.load = null`);
+    await waitFor(`document.querySelector(".ld-nodata")`);
+    check("U4 no report: the BSS count, not a verdict", await ev(`document.querySelector(".ld-yours").textContent.trim() + "|" + document.querySelectorAll(".ld-yours [data-level]").length`), "Your channel No data 5 GHz ch 36 · 1 BSS on this channel|0");
   }
 
   // ───────── without Tauri (the page a probe serves): menus are HTML ─────────
