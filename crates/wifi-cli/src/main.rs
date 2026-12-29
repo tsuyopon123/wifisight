@@ -65,7 +65,7 @@ enum Cmd {
         iface: Option<String>,
     },
     /// Run as an external probe: serve scans over HTTP (GET /, /interfaces, /scan?iface=X raw,
-    /// /bss?iface=X analysed, /link?iface=X, /ui browser page)
+    /// /bss?iface=X analysed, /link?iface=X, /check?target=T, /ui browser page)
     Serve {
         /// Address to listen on (e.g. one interface's IP: 192.168.1.20:8737)
         #[arg(long, default_value = "0.0.0.0:8737")]
@@ -201,13 +201,49 @@ fn print_table(list: &[BssInfo]) {
 
 /// Split "/scan?iface=wlan0" into ("/scan", Some("wlan0")); the value is percent-decoded.
 fn route(target: &str) -> (&str, Option<String>) {
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let iface = query
+    let path = target.split('?').next().unwrap_or(target);
+    (path, param(target, "iface"))
+}
+
+/// A query parameter of the request target, percent-decoded.
+fn param(target: &str, key: &str) -> Option<String> {
+    let (_, query) = target.split_once('?')?;
+    query
         .split('&')
-        .find_map(|kv| kv.strip_prefix("iface="))
-        .filter(|v| !v.is_empty())
-        .map(pct_decode);
-    (path, iface)
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, v)| *k == key && !v.is_empty())
+        .map(|(_, v)| pct_decode(v))
+}
+
+/// Does the request come from WiFiSight, not from some web page? It needs `X-WiFiSight: 1`, which a page of another
+/// origin can't send without asking first (CORS preflight; this server never agrees). And `Host` must not be a name
+/// from public DNS: its owner can point it at this probe, and then their page is of the same origin (DNS rebinding).
+fn from_wifisight(headers: impl std::io::BufRead) -> Result<(), &'static str> {
+    let mut ours = false;
+    for l in headers.lines() {
+        let l = l.map_err(|_| "bad headers")?;
+        if l.is_empty() {
+            return ours.then_some(()).ok_or("needs the header X-WiFiSight: 1");
+        }
+        let (k, v) = l.split_once(':').ok_or("bad headers")?;
+        if k.eq_ignore_ascii_case("x-wifisight") {
+            ours = v.trim() == "1";
+        } else if k.eq_ignore_ascii_case("host") && !local_host(v.trim()) {
+            return Err(
+                "checks only work when the probe is opened by its IP address or .local name",
+            );
+        }
+    }
+    Err("bad headers") // cut off: a `Host` may have been next
+}
+
+/// Is this `Host` an IP address, a name without a domain or `*.local`?
+fn local_host(host: &str) -> bool {
+    let name = host.split(':').next().unwrap_or_default();
+    host.starts_with('[')
+        || !name.contains('.')
+        || name.parse::<std::net::Ipv4Addr>().is_ok()
+        || name.to_ascii_lowercase().ends_with(".local")
 }
 
 fn pct_decode(s: &str) -> String {
@@ -223,8 +259,9 @@ fn pct_decode(s: &str) -> String {
                 out.push(v);
                 i += 3;
             }
+            // curl --data-urlencode and Python's urlencode send a space as +
             (c, _) => {
-                out.push(c);
+                out.push(if c == b'+' { b' ' } else { c });
                 i += 1;
             }
         }
@@ -238,9 +275,9 @@ type LastScan = Option<(Instant, Option<String>, Scan)>;
 
 /// Run one scan at a time (the radio can't do two). A request that waited while another scan of the
 /// same iface was running reuses that result instead of queueing a second ~7 s scan.
-fn serve_scan(last: &std::sync::Mutex<LastScan>, iface: Option<String>) -> Scan {
+fn serve_scan(last: &std::sync::RwLock<LastScan>, iface: Option<String>) -> Scan {
     let asked = Instant::now();
-    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = last.write().unwrap_or_else(|e| e.into_inner());
     if let Some((at, i, scan)) = last.as_ref() {
         if *at > asked && *i == iface {
             return scan.clone();
@@ -262,13 +299,14 @@ const UI: &str = include_str!("../ui/index.html");
 fn handle(
     stream: std::net::TcpStream,
     default_iface: Option<String>,
-    last: &std::sync::Mutex<LastScan>,
+    last: &std::sync::RwLock<LastScan>,
     oui: Option<&OuiDb>,
 ) {
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Read};
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut line = String::new();
-    if BufReader::new(&stream).read_line(&mut line).is_err() {
+    let mut reader = BufReader::new((&stream).take(16 << 10));
+    if reader.read_line(&mut line).is_err() {
         return;
     }
     let target = line.split_whitespace().nth(1).unwrap_or("/");
@@ -302,10 +340,24 @@ fn handle(
             Ok(l) => ("200 OK", serde_json::to_string(&l).unwrap()),
             Err(e) => ("500 Internal Server Error", e.to_string()),
         },
+        // sends packets, unlike the rest: not for web pages that happen to be open on this network
+        "/check" => match from_wifisight(reader) {
+            Err(e) => ("403 Forbidden", e.into()),
+            Ok(()) => {
+                let count = param(target, "count").and_then(|n| n.parse().ok());
+                let what = param(target, "target").unwrap_or_default();
+                // a survey point (several pings): no scans meanwhile, not even for another client
+                let _calm = (count > Some(1)).then(|| last.read());
+                match wifi_scan::net::check(&what, count.unwrap_or(1)) {
+                    Ok(r) => ("200 OK", serde_json::to_string(&r).unwrap()),
+                    Err(e) => ("400 Bad Request", e),
+                }
+            }
+        },
         _ => ("404 Not Found", "not found".into()),
     };
-    // polled every second: only log failures
-    if path != "/link" || !status.starts_with("200") {
+    // polled every few seconds: only log failures
+    if !["/link", "/check"].contains(&path) || !status.starts_with("200") {
         eprintln!(
             "{} {target} -> {status}",
             line.split_whitespace().next().unwrap_or("?")
@@ -325,18 +377,15 @@ fn handle(
     // Closing with request headers still unread makes Linux send RST, which can make the client drop
     // the end of the response (the 120 KB /ui). Half-close, then read until the client closes.
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = std::io::copy(
-        &mut std::io::Read::take(&stream, 1 << 20),
-        &mut std::io::sink(),
-    );
+    let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
 }
 
-// ponytail: no auth, read-only, thread per connection — meant for a trusted network.
+// ponytail: no auth, read-only except for /check, thread per connection — meant for a trusted network.
 fn serve(listen: &str, default_iface: Option<String>, oui: Option<OuiDb>) {
     let listener = std::net::TcpListener::bind(listen)
         .unwrap_or_else(|e| die(format!("cannot listen on {listen}: {e}")));
     eprintln!("wifisight probe listening on http://{listen}");
-    let last: &'static std::sync::Mutex<LastScan> = Box::leak(Box::default());
+    let last: &'static std::sync::RwLock<LastScan> = Box::leak(Box::default());
     let oui: &'static Option<OuiDb> = Box::leak(Box::new(oui));
     for stream in listener.incoming().flatten() {
         let iface = default_iface.clone();
@@ -482,6 +531,84 @@ mod tests {
         assert_eq!(super::route("/scan?iface=a%zz"), ("/scan", some("a%zz")));
         assert_eq!(super::route("/scan?iface="), ("/scan", None));
         assert_eq!(super::route("/interfaces"), ("/interfaces", None));
+        let t = "/check?target=dns%20a.jp%20%401.1.1.1&count=5";
+        assert_eq!(super::param(t, "target"), some("dns a.jp @1.1.1.1"));
+        assert_eq!(super::param(t, "count"), some("5"));
+        assert_eq!(super::param(t, "t"), None);
+        assert_eq!(
+            super::param("/check?target=dns+a.jp+%2B", "target"),
+            some("dns a.jp +")
+        );
+    }
+
+    /// Send `request` to a probe and return the whole response.
+    fn ask(request: &str) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        c.write_all(request.as_bytes()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        let t = std::thread::spawn(|| super::handle(s, None, &Default::default(), None));
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        drop(c);
+        t.join().unwrap();
+        out
+    }
+
+    #[test]
+    fn check_needs_our_header() {
+        // an unknown kind of check, so nothing is sent
+        let get = "GET /check?target=x HTTP/1.1\r\nHost: p\r\n";
+        for (headers, status) in [
+            ("\r\n", "403"),
+            ("X-WiFiSight: 0\r\n\r\n", "403"),
+            (
+                "Origin: http://evil.example\r\n\r\nX-WiFiSight: 1\r\n",
+                "403",
+            ),
+            ("X-WiFiSight: 1\r\n\r\n", "400"),
+            ("Accept: */*\r\nx-wifisight:1\r\n\r\n", "400"),
+        ] {
+            let r = ask(&format!("{get}{headers}"));
+            assert!(
+                r.starts_with(&format!("HTTP/1.0 {status} ")),
+                "{headers:?}: {r}"
+            );
+            assert!(!r.to_ascii_lowercase().contains("access-control"));
+        }
+        // not read to the end: no Host seen so far isn't good enough
+        let long = format!(
+            "X-WiFiSight: 1\r\nA: {}\r\nHost: evil.example\r\n\r\n",
+            "a".repeat(17 << 10)
+        );
+        for h in [
+            long.as_str(),
+            "X-WiFiSight: 1\r\nbad\r\nHost: evil.example\r\n\r\n",
+        ] {
+            let r = ask(&format!("GET /check?target=x HTTP/1.1\r\n{h}"));
+            assert!(r.starts_with("HTTP/1.0 403 "), "{r}");
+        }
+        // a name from public DNS may have been pointed here by the page's owner
+        for (host, status) in [
+            ("evil.example:8737", "403"),
+            ("10.0.0.1.evil.example", "403"),
+            ("evil.local.example", "403"),
+            ("10.0.0.1:8737", "400"),
+            ("[fe80::1]:8737", "400"),
+            ("localhost:8737", "400"),
+            ("WifiProbe.local:8737", "400"),
+        ] {
+            let r = ask(&format!(
+                "GET /check?target=x HTTP/1.1\r\nX-WiFiSight: 1\r\nHost: {host}\r\n\r\n"
+            ));
+            assert!(r.starts_with(&format!("HTTP/1.0 {status} ")), "{host}: {r}");
+        }
+        // the preflight of a cross-origin request names the header but doesn't have it
+        let r = ask("OPTIONS /check?target=x HTTP/1.1\r\nAccess-Control-Request-Headers: x-wifisight\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.0 403 "), "{r}");
+        // the others don't need it
+        assert!(ask("GET / HTTP/1.0\r\n\r\n").starts_with("HTTP/1.0 200 "));
     }
 
     #[test]

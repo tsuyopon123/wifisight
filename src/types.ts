@@ -102,6 +102,13 @@ export interface Interface {
   mac: string | null;
 }
 
+/** One connectivity check (crates/wifi-scan/src/net.rs). */
+export interface CheckResult {
+  ok: boolean;
+  ms: (number | null)[]; // per attempt; null = no answer
+  detail: string;
+}
+
 /** `GET /` of an external probe (wifisight-cli serve). */
 export interface ProbeInfo {
   app: string;

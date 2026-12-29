@@ -94,7 +94,7 @@ export function keepFocus(root: HTMLElement, attrs: string[], rebuild: () => voi
 }
 
 /** Light UI? Settings › Theme wins over the OS setting. */
-function isLight(): boolean {
+export function isLight(): boolean {
   const t = document.documentElement.dataset.theme;
   return t ? t !== "dark" : !!window.matchMedia?.("(prefers-color-scheme: light)").matches;
 }
