@@ -1,5 +1,6 @@
+import { columnItems, popupMenu } from "./menu";
 import type { Track } from "./types";
-import { csvCell, esc, fmtAgo, fmtRate, isDfs, load, openColumnPicker, save, signalColor, ssidLabel, vendorHtml } from "./util";
+import { csvCell, esc, fmtAgo, fmtRate, isDfs, load, save, signalColor, ssidLabel, vendorHtml } from "./util";
 
 interface Col {
   key: string;
@@ -252,10 +253,10 @@ export function toCsv(rows: Track[]): string {
 
 /**
  * Column layout by mouse on the table head: drag a header to reorder, drag its right edge to resize
- * (double-click it to reset), right-click for the show/hide popover. Returns "a resize is in progress",
+ * (double-click it to reset), right-click for the show/hide menu. Returns "a resize is in progress",
  * so the caller's header click (sort) can ignore the click that ends a resize.
  */
-export function bindColumns(table: HTMLElement, pop: HTMLElement, onChange: () => void): () => boolean {
+export function bindColumns(table: HTMLElement, onChange: () => void): () => boolean {
   const thead = table.querySelector("thead")!;
   let resizing = false;
   thead.ondragstart = (e) => {
@@ -273,6 +274,7 @@ export function bindColumns(table: HTMLElement, pop: HTMLElement, onChange: () =
     }
   };
   thead.onmousedown = (e) => {
+    if (e.button || e.ctrlKey) return; // right-click: the native menu swallows the mouseup that would end the resize
     const th = (e.target as HTMLElement).closest(".rz")?.parentElement;
     if (!th) return;
     resizing = true;
@@ -307,21 +309,15 @@ export function bindColumns(table: HTMLElement, pop: HTMLElement, onChange: () =
   };
   thead.oncontextmenu = (e) => {
     e.preventDefault();
-    openColumnPicker(pop, COLUMNS, layout.hidden, e.clientX, e.clientY, `<hr /><button data-reset>Reset columns</button>`);
+    const items = columnItems(COLUMNS, layout.hidden, (key) => {
+      toggleCol(key); // the last visible column can't be hidden
+      onChange();
+    });
+    const reset = () => {
+      resetLayout();
+      onChange();
+    };
+    popupMenu([...items, "-", { text: "Reset Columns", action: reset }], e);
   };
-  pop.onclick = (e) => {
-    e.stopPropagation();
-    if (!(e.target as HTMLElement).closest("[data-reset]")) return;
-    resetLayout();
-    pop.hidden = true;
-    onChange();
-  };
-  pop.onchange = (e) => {
-    const cb = e.target as HTMLInputElement;
-    toggleCol(cb.dataset.col!);
-    cb.checked = !layout.hidden.includes(cb.dataset.col!); // last visible column can't be hidden
-    onChange();
-  };
-  document.addEventListener("click", () => (pop.hidden = true));
   return () => resizing;
 }

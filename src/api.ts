@@ -109,6 +109,20 @@ export async function openReleases(): Promise<void> {
   if (isTauri) await (await import("@tauri-apps/plugin-opener")).openUrl("https://github.com/tsuyopon123/wifisight/releases/latest");
 }
 
+/**
+ * Title bar, native menus and dialogs in the app's theme; "" = follow the OS.
+ * Not on Linux: tao has no way back to the OS theme there, null means light (and turns the page light too).
+ */
+export async function setWindowTheme(t: string): Promise<void> {
+  if (isTauri && !navigator.userAgent.includes("Linux")) await (await import("@tauri-apps/api/window")).getCurrentWindow().setTheme((t || null) as "dark" | "light" | null);
+}
+
+/** Calls back with "is fullscreen" whenever the window is resized. */
+export async function onFullscreen(cb: (on: boolean) => void): Promise<void> {
+  const w = (await import("@tauri-apps/api/window")).getCurrentWindow();
+  await w.onResized(async () => cb(await w.isFullscreen()));
+}
+
 export async function requestLocation(): Promise<void> {
   if (isTauri) await invoke("request_location");
 }
