@@ -19,7 +19,8 @@ export const actions = (act: Act, attr: string) =>
 /** `probe`: the probe in use ("" = local Wi-Fi); `os`: platform of this app; `probePage`: running as the probe's /ui page. */
 export function explain(err: string, probe: string, os: string, probePage: boolean): Explained {
   const e = err.toLowerCase();
-  if (e.includes("desktop app"))
+  // api.ts DESKTOP_ONLY; just "desktop app" would also match Windows' "Let desktop apps access your location"
+  if (e.includes("only available in the desktop app"))
     return { title: "Scanning needs the desktop app", hint: "This browser preview can't reach Wi-Fi. Run the app (npm run tauri dev) to scan." };
   if (e.includes("probe")) {
     // probe_get: "unreachable" = no connection; "HTTP 500: …" = the probe answered but its scan failed
