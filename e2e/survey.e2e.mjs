@@ -6,7 +6,7 @@ import { launch, sleep } from "./harness.mjs";
 const BSSID = "aa:bb:cc:dd:ee:01";
 
 const MOCK = `(() => {
-  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0,
+  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, over: {}, skew: 0, stale: false,
     link: { bssid: "${BSSID}", ssid: "event-net", rssiDbm: -70, txMbps: 866.7, rxMbps: null, mcs: 11, nss: 2 } });
   const bss = (rssi) => ({ bssid: "${BSSID}", ssid: "event-net", hidden: false, vendor: null, locallyAdministered: false, apName: "hall-1", model: null,
     band: "5", freqMhz: 5180, channel: 36, centerChannel: 36, centerFreqMhz: 5180, widthMhz: 20, freqLowMhz: 5170, freqHighMhz: 5190,
@@ -33,7 +33,7 @@ const MOCK = `(() => {
           if (m.failN[iface] > 0) { m.failN[iface]--; m.errors++; throw "mock scan failed"; }
           if (m.fail) { m.errors++; throw "mock scan failed"; }
           m.scans++;
-          return { timestampMs: Date.now(), interface: iface, bss: [bss(rssi), ...Array.from({ length: m.extra }, (_, i) => ({ ...bss(-60), bssid: "02:00:00:00:00:" + i.toString(16).padStart(2, "0") }))], warnings: [] };
+          return { timestampMs: Date.now() + m.skew, interface: iface, bss: [{ ...bss(rssi), ...m.over }, ...Array.from({ length: m.extra }, (_, i) => ({ ...bss(-60), bssid: "02:00:00:00:00:" + i.toString(16).padStart(2, "0") }))], warnings: m.stale ? ["scan failed (mock); showing cached results"] : [] };
         }
         case "link_info": return m.link;
         case "autosave_read": return m.autosave;
@@ -276,6 +276,55 @@ try {
     await sleep(50);
     check("S1 header focused after sorting", await ev(`document.activeElement.matches("#bss-table th")`), true);
     check("S2 rescan keeps the list scrolled", await ev(`(({ scrollTop, scrollLeft }) => [scrollTop, scrollLeft])(document.getElementById("table-wrap"))`).then(JSON.stringify), "[400,300]");
+  }
+
+  // ───────── scanner: AP change log ─────────
+  {
+    const text = (id) => ev(`document.getElementById("${id}").textContent`);
+    const rows = () => ev(`[...document.querySelectorAll("#changes-table tbody tr")].map((tr) => [...tr.cells].slice(1).map((td) => td.textContent).join("|")).join("\\n")`);
+    const watch = (v) => ev(`(() => { const i = document.getElementById("changes-watch"); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("input")); })()`);
+    // an AP counts as there after 90 s and a change is logged after 35 s: let the scans' clock run 10 s per scan
+    await ev(`window.__mock.delay = 10`);
+    const minutes = async () => {
+      for (let i = 0; i < 11; i++) {
+        await ev("window.__mock.skew += 10000");
+        const from = await ev("window.__mock.scans");
+        await waitFor(`window.__mock.scans > ${from}`, 8000);
+      }
+    };
+    await minutes();
+    check("C1 nothing logged yet", await text("st-changes"), "No AP changes");
+    await ev(`document.getElementById("st-changes").click()`);
+    await ev(`window.__mock.over = { ssid: "<b>net", channel: 100, freqMhz: 5500, rssiDbm: -50 }`);
+    await minutes();
+    check("C2 open dialog shows the changes, SSID escaped", await rows(), [`Channel|hall-1|<b>net|${BSSID}|-50|5 GHz ch 36 → 5 GHz ch 100`, `SSID|hall-1|<b>net|${BSSID}|-50|event-net → <b>net`].join("\n"));
+    await watch("ssid:other");
+    check("C3 Watch hides what doesn't match", [await text("st-changes"), await ev(`document.querySelector("#changes-table tbody").innerText.trim()`)].join(), "No AP changes,No matching changes.");
+    await watch("ssid:event-net");
+    check("C4 and shows what matched before the change", await text("st-changes"), "2 AP changes");
+    await watch("");
+    await ev(`document.getElementById("dlg-changes").close()`);
+    await ev(`document.querySelector('#mode-seg button[data-mode="survey"]').click(); window.__mock.over = { rssiDbm: -50 }`);
+    await minutes();
+    check("C5 not recorded in Survey", await text("st-changes"), "2 AP changes (not recording)");
+    await ev(`document.querySelector('#mode-seg button[data-mode="scanner"]').click()`);
+    await minutes();
+    check("C6 back in Scanner it starts over: the move made meanwhile isn't a change", await text("st-changes"), "2 AP changes");
+    await ev(`document.getElementById("btn-run").click()`); // pause
+    await sleep(100);
+    check("C7 says so while paused", await text("st-changes"), "2 AP changes (not recording)");
+    await ev(`window.__mock.over = { channel: 44, freqMhz: 5220, rssiDbm: -50 }; document.getElementById("btn-run").click()`);
+    await minutes();
+    check("C8 a pause starts over too", await text("st-changes"), "2 AP changes");
+    await ev(`document.getElementById("st-changes").click()`);
+    await watch("ssid:mine");
+    await ev(`document.getElementById("changes-watch").focus()`);
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await sleep(100);
+    check("C9 Esc in Watch closes the dialog and keeps the filter", await ev(`document.getElementById("dlg-changes").open + " " + localStorage.getItem("wifisight.watch")`), "false ssid:mine");
+    await ev(`window.__mock.stale = true; document.getElementById("btn-run").click(); document.getElementById("btn-run").click()`); // start over
+    await minutes();
+    check("C10 only cached results: says that it can't tell", await text("st-changes"), "No AP changes (not recording)");
   }
 
 } catch (e) {

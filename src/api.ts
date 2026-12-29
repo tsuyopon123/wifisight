@@ -59,8 +59,12 @@ export async function listInterfaces(probe: string | null): Promise<Interface[]>
   throw new Error(DESKTOP_ONLY);
 }
 
-export async function scan(iface: string | null, probe: string | null): Promise<Snapshot> {
-  if (isTauri) return invoke("scan", { iface, probe });
+/**
+ * `wait` for the local scan to finish. Without it the list is what earlier scans found, which is quicker but
+ * needs a short interval: Linux drops what it hasn't heard for 30 s. (A probe always waits.)
+ */
+export async function scan(iface: string | null, probe: string | null, wait: boolean): Promise<Snapshot> {
+  if (isTauri) return invoke("scan", { iface, probe, wait });
   if (isProbePage) {
     const s = await probeGet<Snapshot>("/bss" + ifaceQuery(iface));
     // like the desktop: stamp with this device's clock (a probe without RTC/NTP can be far off)

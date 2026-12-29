@@ -159,3 +159,14 @@ export interface LinkEvent {
   txBefore: number | null;
   txAfter: number | null;
 }
+
+/** One line of the AP change log (see changes.ts). */
+export interface ApEvent {
+  t: number;
+  kind: "new" | "lost" | "back" | "ssid" | "channel" | "width" | "security";
+  info: BssInfo; // after the change, or when last heard; IEs stripped
+  was: BssInfo | null; // before the change (ssid / channel / width / security)
+  from: string; // the same change as text
+  to: string;
+  gapMs: number | null; // back: how long it was gone
+}

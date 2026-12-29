@@ -134,6 +134,7 @@ async fn scan(
     state: State<'_, AppState>,
     iface: Option<String>,
     probe: Option<String>,
+    wait: bool,
 ) -> Result<Snapshot, String> {
     let oui = state.oui.clone();
     blocking(move || {
@@ -148,7 +149,7 @@ async fn scan(
             None => wifi_scan::scan(&ScanOptions {
                 interface: iface,
                 trigger: true,
-                wait: false,
+                wait,
             })
             .map_err(|e| e.to_string())?,
         };

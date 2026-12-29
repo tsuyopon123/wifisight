@@ -4,9 +4,10 @@ import * as survey from "./survey";
 import { detailsText, renderDetails } from "./details";
 import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState } from "./table";
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link";
-import { actions, explain } from "./errors";
-import type { Band, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
-import { $, colorFor, csvCell, esc, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn } from "./util";
+import { changesCsv, concerns, detect, newWatcher, recording } from "./changes";
+import { actions, explain, isStale } from "./errors";
+import type { ApEvent, Band, BssInfo, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
+import { $, colorFor, csvCell, esc, fmtAgo, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn, ssidLabel } from "./util";
 
 const ALL_BANDS: Band[] = ["2.4", "5", "6"];
 
@@ -31,6 +32,8 @@ const state = {
   link: null as LinkInfo | null,
   // ponytail: in-memory, capped; C3 (disk log) can persist it
   linkEvents: [] as LinkEvent[],
+  apEvents: [] as ApEvent[], // capped like linkEvents
+  watch: load("wifisight.watch") ?? "", // filter for the AP change log: what to show, not what to record
   os: "",
   installable: false,
   location: null as string | null,
@@ -38,6 +41,7 @@ const state = {
   table: { sortKey: "rssi", sortAsc: false, selected: null } as TableState,
 };
 
+let watcher = newWatcher();
 const chart = new ChartView($<HTMLCanvasElement>("chart"));
 let timer: number | undefined;
 let scanning = false;
@@ -56,6 +60,8 @@ function visibleTracks(): Track[] {
   );
 }
 
+const isWatched = (b: BssInfo) => matchFilter({ info: b } as Track, state.watch);
+
 const selectedTrack = () => (state.table.selected ? state.tracks.get(state.table.selected) : undefined);
 
 function ingest(s: Snapshot) {
@@ -67,6 +73,8 @@ function ingest(s: Snapshot) {
   state.connLabel = conn.length
     ? `connected: ${conn[0].ssid} · ${conn.map((b) => `${b.band} GHz ch ${b.channel}`).join(" + ")}${links(conn[0]) > 1 ? " (MLO)" : ""}`
     : "";
+  // the change log is for a radio that stays put; in a survey APs come and go because the user walks
+  if (state.mode === "scanner" && !isStale(s)) logChanges(detect(watcher, s.bss, ts));
   for (const b of s.bss) {
     let t = state.tracks.get(b.bssid);
     if (!t) {
@@ -108,6 +116,7 @@ function render() {
   setEmpty(!state.scanCount ? (state.lastError ? "error" : "scanning") : rows.length ? null : state.tracks.size ? "filtered" : "none");
   renderNotice();
   renderChart();
+  if ($<HTMLDialogElement>("dlg-changes").open) renderChanges();
   const sel = selectedTrack();
   $("details").hidden = !sel;
   if (sel) renderDetails($("details"), sel);
@@ -125,6 +134,9 @@ function renderStatus() {
   $("st-roams").hidden = !state.linkEvents.length;
   $("st-roams").textContent = `${n} roam${n === 1 ? "" : "s"}`;
   if ($<HTMLDialogElement>("dlg-roams").open) renderRoams();
+  const c = shownChanges().length;
+  $("st-changes").hidden = !state.scanCount && !state.apEvents.length;
+  $("st-changes").textContent = `${c || "No"} AP change${c === 1 ? "" : "s"}${notRecording() ? " (not recording)" : ""}`;
 }
 
 /** Forget the current link (and drop polls in flight): the next answer comes from another radio. */
@@ -177,6 +189,40 @@ function renderRoams() {
         )
         .join("")
     : `<tr><td colspan="7">No changes yet.</td></tr>`;
+}
+
+/** Why an empty AP change log says nothing right now; "" while it is recording. */
+function notRecording(): string {
+  if (state.mode === "survey") return "Not recording in Survey.";
+  if (!state.running) return "Not recording while paused.";
+  return recording(watcher, Date.now()) ? "" : "Not recording: no new scans.";
+}
+
+/** An event is logged once it is certain but carries the time it began, so keep the log sorted. */
+function logChanges(events: ApEvent[]) {
+  if (!events.length) return;
+  const all = [...state.apEvents, ...events].sort((a, b) => a.t - b.t);
+  let extra = all.length - 1000; // full: drop the oldest, those that Watch hides first
+  state.apEvents = all.filter((e) => extra <= 0 || concerns(e, isWatched) || extra-- <= 0).slice(-1000);
+}
+
+/** The recorded changes that match Watch. */
+const shownChanges = () => state.apEvents.filter((e) => concerns(e, isWatched));
+
+const KIND_LABEL: Record<ApEvent["kind"], string> = { new: "New", lost: "Lost", back: "Back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
+
+function renderChanges() {
+  const events = shownChanges().reverse();
+  $("changes-note").textContent = notRecording();
+  const row = (e: ApEvent) => {
+    const b = e.info;
+    const what = e.gapMs != null ? `gone for ${fmtAgo(e.gapMs)}` : e.to ? `${e.from} → ${e.to}` : "";
+    return (
+      `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${KIND_LABEL[e.kind]}</td><td>${esc(b.apName ?? "")}</td><td>${esc(ssidLabel(b))}</td>` +
+      `<td>${esc(b.bssid)}</td><td class="num">${b.rssiDbm}</td><td>${esc(what)}</td></tr>`
+    );
+  };
+  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">${state.apEvents.length ? "No matching changes." : "No changes yet."}</td></tr>`);
 }
 
 const explainErr = (err: string) => explain(err, state.probe ?? "", state.os, api.isProbePage);
@@ -237,7 +283,7 @@ async function scanOnce() {
   const t0 = performance.now();
   const g = gen;
   try {
-    const s = await api.scan(state.iface, state.probe);
+    const s = await api.scan(state.iface, state.probe, state.intervalMs >= 30000);
     if (g === gen) {
       state.lastError = "";
       ingest(s);
@@ -264,6 +310,7 @@ async function scanOnce() {
 /** Void every scan so far, finished or in flight: the user may have moved, or the radio changed. */
 function dropScans() {
   gen++;
+  watcher = newWatcher();
   survey.onScanReset();
 }
 
@@ -506,7 +553,7 @@ function bindSettings() {
   }
 }
 
-/** CSV / JSON exports and the roaming log. */
+/** CSV / JSON exports, the roaming log and the AP change log. */
 function bindExports() {
   $("btn-csv").onclick = async () => {
     const rows = sortTracks(visibleTracks(), state.table);
@@ -520,6 +567,7 @@ function bindExports() {
       tracks: [...state.tracks.values()].map(trackJson),
       link: state.link,
       linkEvents: state.linkEvents,
+      apEvents: state.apEvents.map(({ info, was: _, ...e }) => ({ ...e, bssid: info.bssid, ssid: info.ssid, apName: info.apName, rssiDbm: info.rssiDbm })),
     };
     await api.saveFile(`wifisight-${stamp()}.json`, JSON.stringify(data), "json");
   };
@@ -533,6 +581,24 @@ function bindExports() {
     renderRoams();
   };
   $("roams-csv").onclick = () => api.saveFile(`wifisight-roams-${stamp()}.csv`, eventsCsv(state.linkEvents, apLabel, csvCell), "csv");
+  $("st-changes").onclick = () => {
+    renderChanges();
+    $<HTMLDialogElement>("dlg-changes").showModal();
+  };
+  const watch = $<HTMLInputElement>("changes-watch");
+  watch.value = state.watch;
+  watch.oninput = () => {
+    state.watch = watch.value;
+    save("wifisight.watch", state.watch || null);
+    renderStatus();
+    renderChanges();
+  };
+  $("changes-clear").onclick = () => {
+    state.apEvents = [];
+    renderStatus();
+    renderChanges();
+  };
+  $("changes-csv").onclick = () => api.saveFile(`wifisight-ap-changes-${stamp()}.csv`, changesCsv(shownChanges(), csvCell), "csv");
 }
 
 function bindKeys() {
@@ -578,6 +644,7 @@ function bindKeys() {
 }
 
 function setMode(mode: typeof state.mode) {
+  if (state.mode === "survey") watcher = newWatcher(); // back from walking: start over from what is heard here
   state.mode = mode;
   document.querySelectorAll<HTMLElement>("#mode-seg button").forEach((x) => setOn(x, x.dataset.mode === mode));
   document.body.classList.toggle("mode-survey", mode === "survey");
