@@ -1,0 +1,4 @@
+/* Japanese for the permission prompts in Info.plist */
+"NSLocationWhenInUseUsageDescription" = "Wi-Fi のネットワーク名（SSID）と BSSID を macOS から取得するために、位置情報サービスを使います。";
+"NSLocationUsageDescription" = "Wi-Fi のネットワーク名（SSID）と BSSID を macOS から取得するために、位置情報サービスを使います。";
+"NSLocalNetworkUsageDescription" = "ネットワーク上の Probe への接続と、オンにした場合はルーターなどへの疎通確認に使います。";

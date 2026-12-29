@@ -6,6 +6,7 @@ import { launch, sleep } from "./harness.mjs";
 const BSSID = "aa:bb:cc:dd:ee:01";
 
 const MOCK = `(() => {
+  localStorage.setItem("wifisight.lang", "en"); // whatever the OS speaks
   const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, load: null, connected: false, over: {}, skew: 0, stale: false,
     link: { bssid: "${BSSID}", ssid: "event-net", rssiDbm: -70, txMbps: 866.7, rxMbps: null, mcs: 11, nss: 2 } });
   const bss = (rssi) => ({ bssid: "${BSSID}", ssid: "event-net", hidden: false, vendor: null, locallyAdministered: false, apName: "hall-1", model: null,
@@ -473,6 +474,17 @@ try {
     await waitFor(`document.querySelector(".ld-nodata")`);
     check("U4 no report: the BSS count, not a verdict", await ev(`document.querySelector(".ld-yours").textContent.trim() + "|" + document.querySelectorAll(".ld-yours [data-level]").length`), "Your channel No data 5 GHz ch 36 · 1 BSS on this channel|0");
     await ev(`window.__mock.connected = false`);
+  }
+
+  // ───────── language ─────────
+  {
+    const pick = (v) => ev(`(() => { const s = document.getElementById("sel-lang"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    const seen = () => ev(`[document.documentElement.lang, document.getElementById("btn-run").textContent, document.querySelector('#bss-table [data-sort="rssi"]').textContent.replace(/[▲▼]/, ""), document.getElementById("filter").placeholder.slice(0, 6), document.getElementById("probe-status").textContent.slice(0, 5), document.getElementById("check-submit").textContent].join("|")`);
+    const en = await seen();
+    await pick("ja");
+    check("J1 Japanese, without a restart", await seen(), "ja|一時停止|信号|フィルター |外部の P|追加");
+    await pick("en");
+    check("J2 and back", [await seen(), en].join("\n"), [en, "en|Pause|Signal|Filter|Exter|Add"].join("\n"));
   }
 
   // ───────── scanner: AP change log ─────────

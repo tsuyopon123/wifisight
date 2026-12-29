@@ -1,5 +1,6 @@
 import type { Submenu } from "@tauri-apps/api/menu";
 import { isTauri } from "./api";
+import { isJa, tl, type Key } from "./i18n";
 
 /** One menu row; `checked` makes it a check item. "-" = separator. `accelerator`: menu bar only. */
 export type MenuEntry = { text: string; action: () => void; checked?: boolean; accelerator?: string } | "-";
@@ -91,14 +92,36 @@ function htmlMenu(items: MenuEntry[], x: number, y: number, from: HTMLElement | 
 }
 
 /** Show / hide columns: one check item per column. */
-export const columnItems = (cols: { key: string; label: string }[], hidden: string[], toggle: (key: string) => void): MenuEntry[] =>
-  cols.map((c) => ({ text: c.label, checked: !hidden.includes(c.key), action: () => toggle(c.key) }));
+export const columnItems = (cols: { key: string; label: Key }[], hidden: string[], toggle: (key: string) => void): MenuEntry[] =>
+  cols.map((c) => ({ text: tl(c.label), checked: !hidden.includes(c.key), action: () => toggle(c.key) }));
+
+/** Tauri's default items only come in English. */
+async function translateMenu(items: { text(): Promise<string>; setText(s: string): Promise<void> }[]): Promise<void> {
+  await Promise.all(
+    items.map(async (i) => {
+      const en = (await i.text()).replace(/&/g, "");
+      const [, verb, app] = /^(About|Hide|Quit) (?!Others)(.+)$/.exec(en) ?? [];
+      const to = verb ? MENU_APP[verb].replace("{app}", app) : MENU_JA[en];
+      if (to) await i.setText(to);
+      if ("items" in i) await translateMenu(await (i as unknown as Submenu).items() as Submenu[]);
+    }),
+  );
+}
+// Apple's own wording
+const MENU_APP: Record<string, string> = { About: "{app}について", Hide: "{app}を非表示", Quit: "{app}を終了" };
+const MENU_JA: Record<string, string> = {
+  File: "ファイル", Edit: "編集", View: "表示", Window: "ウインドウ", Help: "ヘルプ", Services: "サービス",
+  "Hide Others": "ほかを非表示", "Show All": "すべてを表示", "Close Window": "ウインドウを閉じる", "Close": "閉じる",
+  Undo: "取り消す", Redo: "やり直す", Cut: "カット", Copy: "コピー", Paste: "ペースト", "Select All": "すべてを選択",
+  "Enter Full Screen": "フルスクリーンにする", "Toggle Full Screen": "フルスクリーンにする", Fullscreen: "フルスクリーンにする",
+  Minimize: "しまう", Maximize: "拡大／縮小", Zoom: "拡大／縮小",
+};
 
 /** macOS menu bar: Tauri's default one (About, Edit, Window, …) plus the app's own commands. */
 export async function installMenuBar(run: Record<"settings" | "csv" | "json" | "clear" | "scanner" | "survey" | "checks", () => void>) {
   const { Menu } = await import("@tauri-apps/api/menu");
-  const item = (text: string, key: keyof typeof run, accelerator?: string): MenuEntry => ({
-    text,
+  const item = (text: Key, key: keyof typeof run, accelerator?: string): MenuEntry => ({
+    text: tl(text),
     accelerator,
     // a page dialog is modal: leave what's behind it alone, like the keyboard shortcuts do
     action: () => void (document.querySelector("dialog[open]") || run[key]()),
@@ -112,5 +135,6 @@ export async function installMenuBar(run: Record<"settings" | "csv" | "json" | "
     .get("File")
     ?.insert(await nativeItems([item("Export Table as CSV…", "csv"), item("Export Session Log (JSON)…", "json"), "-", item("Clear Session…", "clear"), "-"]), 0);
   await byName.get("View")?.insert(await nativeItems([item("Scanner", "scanner", "CmdOrCtrl+1"), item("Survey", "survey", "CmdOrCtrl+2"), item("Checks", "checks", "CmdOrCtrl+3"), "-"]), 0);
+  if (isJa()) await translateMenu(subs);
   await menu.setAsAppMenu();
 }

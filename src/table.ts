@@ -1,18 +1,20 @@
 import { columnItems, popupMenu } from "./menu";
+import { tl, type Key } from "./i18n";
 import type { Track } from "./types";
 import { csvCell, esc, fmtAgo, fmtRate, isDfs, load, save, signalColor, ssidLabel, vendorHtml } from "./util";
 
 interface Col {
   key: string;
-  label: string;
+  label: Key;
   num?: boolean;
   mono?: boolean;
-  title?: string;
+  title?: Key;
   sort: (t: Track) => number | string;
   html: (t: Track, now: number) => string;
   text: (t: Track) => string | number;
 }
 
+const showHide = (t: Track) => tl(t.hidden ? "Show in charts (V)" : "Hide from charts (V)");
 const loadPct = (t: Track) => t.info.bssLoad?.channelUtilizationPct ?? -1;
 
 const COLUMNS: Col[] = [
@@ -21,12 +23,12 @@ const COLUMNS: Col[] = [
     label: "SSID",
     sort: (t) => ssidLabel(t.info).toLowerCase(),
     html: (t) =>
-      `<button class="swatch${t.hidden ? " off" : ""}" data-toggle="${t.info.bssid}" tabindex="-1" style="color:${t.color};background:${t.color}" aria-label="${t.hidden ? "Show in" : "Hide from"} charts (V)" title="${t.hidden ? "Show in" : "Hide from"} charts (V)"></button> ` +
-      (t.info.hidden ? `<span class="hidden-ssid">(hidden)</span>` : esc(t.info.ssid)) +
+      `<button class="swatch${t.hidden ? " off" : ""}" data-toggle="${t.info.bssid}" tabindex="-1" style="color:${t.color};background:${t.color}" aria-label="${showHide(t)}" title="${showHide(t)}"></button> ` +
+      (t.info.hidden ? `<span class="hidden-ssid">${tl("(hidden)")}</span>` : esc(t.info.ssid)) +
       (t.mlo
-        ? `<span class="conn" title="Connected via MLO · link ${t.info.mldLinkId ?? "?"} of AP MLD ${t.info.mld}">● MLO</span>`
+        ? `<span class="conn" title="${tl("Connected via MLO · link {link} of AP MLD {mld}", { link: t.info.mldLinkId ?? "?", mld: t.info.mld! })}">● MLO</span>`
         : t.info.connected
-          ? `<span class="conn" title="Connected">●</span>`
+          ? `<span class="conn" title="${tl("Connected")}">●</span>`
           : ""),
     text: (t) => t.info.ssid,
   },
@@ -192,9 +194,9 @@ export function renderHead(thead: HTMLElement, st: TableState) {
     "<tr>" +
     visibleCols().map(
       (c) =>
-        `<th data-sort="${c.key}" data-kbd tabindex="0" draggable="true" class="${c.num ? "num" : ""}"${widthStyle(c)} title="${esc(c.title ?? c.label)}"${
+        `<th data-sort="${c.key}" data-kbd tabindex="0" draggable="true" class="${c.num ? "num" : ""}"${widthStyle(c)} title="${esc(tl(c.title ?? c.label))}"${
           st.sortKey === c.key ? ` aria-sort="${st.sortAsc ? "ascending" : "descending"}"` : ""
-        }>${c.label}${
+        }>${tl(c.label)}${
           st.sortKey === c.key ? `<span class="arrow">${st.sortAsc ? "▲" : "▼"}</span>` : ""
         }<span class="rz"></span></th>`,
     ).join("") +
@@ -317,7 +319,7 @@ export function bindColumns(table: HTMLElement, onChange: () => void): () => boo
       resetLayout();
       onChange();
     };
-    popupMenu([...items, "-", { text: "Reset Columns", action: reset }], e);
+    popupMenu([...items, "-", { text: tl("Reset Columns"), action: reset }], e);
   };
   return () => resizing;
 }

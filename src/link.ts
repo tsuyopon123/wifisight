@@ -1,3 +1,4 @@
+import { tl } from "./i18n.ts";
 import type { LinkEvent, LinkInfo } from "./types";
 
 /** The change between two link polls, or null when the AP stayed the same. */
@@ -27,7 +28,7 @@ export function linkText(l: LinkInfo): string {
         : l.rxMbps != null
           ? `rx ${r(l.rxMbps)} Mbps`
           : "";
-  const mcs = l.mcs != null ? `MCS ${l.mcs}${l.nss ? ` (${l.nss} stream${l.nss === 1 ? "" : "s"})` : ""}` : "";
+  const mcs = l.mcs != null ? `MCS ${l.mcs}${l.nss ? ` (${tl(l.nss === 1 ? "{n} stream" : "{n} streams", { n: l.nss })})` : ""}` : "";
   return [rate, mcs].filter(Boolean).join(" · ");
 }
 

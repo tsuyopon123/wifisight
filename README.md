@@ -45,6 +45,7 @@ It runs on macOS, Windows, and Linux. All parsing happens in the shared `wifi-co
 - External probe: measure from a separate device. See [docs/probe.md](docs/probe.md) (Japanese)
 - CLI: the same analysis as the GUI, as a table, JSON, or a JSONL log
 - Export: CSV and JSON
+- UI in English and Japanese: follows the OS, or pick one in Settings. Exported files keep their English field names
 
 Filter the list with expressions like `band:5 !sec:open, rssi<-75` (space = AND, comma = OR, `!` = NOT). Press `?` in the app for the full filter syntax and keyboard shortcuts.
 

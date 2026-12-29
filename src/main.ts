@@ -9,8 +9,11 @@ import { changesCsv, concerns, detect, newWatcher, recording } from "./changes";
 import { checkError, DEFAULT_TARGETS, fmtMs, makeTarget, MAX_TARGETS, parseTargets, RECORDS, stats, targetLabel, type CheckSample } from "./checks";
 import { installMenuBar, popupMenu, type MenuEntry } from "./menu";
 import { actions, explain, isStale } from "./errors";
+import { isJa, LANG_KEY, setLang, setLive, tl, tlBackend, type Key } from "./i18n";
 import type { ApEvent, Band, BssInfo, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
-import { $, colorFor, csvCell, esc, fmtAgo, isLight, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn, ssidLabel } from "./util";
+import { $, colorFor, csvCell, esc, fmtAgo, isLight, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn, HIDDEN, ssidLabel } from "./util";
+
+setLang(load(LANG_KEY) ?? ""); // first: it reads the English page
 
 const ALL_BANDS: Band[] = ["2.4", "5", "6"];
 /** Text people copy out of the app; the same list as `user-select: text` in styles.css. */
@@ -87,7 +90,7 @@ function ingest(s: Snapshot, old: boolean) {
   const conn = s.bss.filter((b) => b.connected).sort((a, b) => a.freqMhz - b.freqMhz);
   const links = (b: (typeof conn)[0]) => (b.mld ? conn.filter((c) => c.mld === b.mld).length : 1);
   state.connLabel = conn.length
-    ? `connected: ${conn[0].ssid} · ${conn.map((b) => `${b.band} GHz ch ${b.channel}`).join(" + ")}${links(conn[0]) > 1 ? " (MLO)" : ""}`
+    ? `${tl("connected")}: ${conn[0].ssid} · ${conn.map((b) => `${b.band} GHz ch ${b.channel}`).join(" + ")}${links(conn[0]) > 1 ? " (MLO)" : ""}`
     : "";
   // the change log is for a radio that stays put; in a survey APs come and go because the user walks
   if (state.mode !== "survey" && !isStale(s)) logChanges(detect(watcher, s.bss, ts));
@@ -112,7 +115,8 @@ function ingest(s: Snapshot, old: boolean) {
   state.latestScan = ts;
   state.scanCount++;
   state.lastInterface = s.interface;
-  setWarning(s.warnings.join(" · "), s.warnings.join("\n"));
+  const warnings = s.warnings.map(tlBackend);
+  setWarning(warnings.join(" · "), warnings.join("\n"));
   if (old) survey.onScanDropped();
   else survey.onSnapshot(s);
 }
@@ -138,7 +142,7 @@ function render() {
   $("details").hidden = !sel;
   if (sel) renderDetails($("details"), sel);
   const cur = rows.filter((t) => t.lastSeen >= state.latestScan).length;
-  $("st-count").textContent = `${cur} current / ${rows.length} shown / ${state.tracks.size} total BSS`;
+  $("st-count").textContent = tl("{cur} current / {shown} shown / {total} total BSS", { cur, shown: rows.length, total: state.tracks.size });
   renderStatus();
   renderViewButton();
 }
@@ -150,16 +154,16 @@ function renderViewButton() {
 
 function renderStatus() {
   const scan = state.latestScan
-    ? `${state.lastInterface} · scan #${state.scanCount} at ${new Date(state.latestScan).toLocaleTimeString()}${state.running ? "" : " (paused)"}${state.connLabel ? " · " + state.connLabel : ""}`
+    ? `${state.lastInterface} · ${tl("scan #{n} at {time}", { n: state.scanCount, time: new Date(state.latestScan).toLocaleTimeString() })}${state.running ? "" : ` (${tl("paused")})`}${state.connLabel ? " · " + state.connLabel : ""}`
     : "";
   $("st-scan").textContent = [scan, state.link && linkText(state.link)].filter(Boolean).join(" · ");
   const n = state.linkEvents.filter((e) => eventKind(e) === "roam").length;
   $("st-roams").hidden = !state.linkEvents.length;
-  $("st-roams").textContent = `${n} roam${n === 1 ? "" : "s"}`;
+  $("st-roams").textContent = tl(n === 1 ? "{n} roam" : "{n} roams", { n });
   if ($<HTMLDialogElement>("dlg-roams").open) renderRoams();
   const c = shownChanges().length;
   $("st-changes").hidden = !state.scanCount && !state.apEvents.length;
-  $("st-changes").textContent = `${c || "No"} AP change${c === 1 ? "" : "s"}${notRecording() ? " (not recording)" : ""}`;
+  $("st-changes").textContent = tl(!c ? "No AP changes" : c === 1 ? "{n} AP change" : "{n} AP changes", { n: c }) + (notRecording() ? ` (${tl("not recording")})` : "");
 }
 
 /** Forget the current link (and drop polls in flight): the next answer comes from another radio. */
@@ -240,7 +244,7 @@ function renderChecks() {
   const st = $("st-checks");
   st.hidden = !targets.length;
   const ok = targets.filter((t) => latest(t)?.ms != null).length;
-  st.textContent = targets.some(latest) ? `checks ${ok}/${targets.length} OK` : "checks…";
+  st.textContent = targets.some(latest) ? tl("checks {ok}/{all} OK", { ok, all: targets.length }) : tl("checks…");
   st.classList.toggle("warn", targets.some((t) => latest(t)?.ms === null));
   if (state.mode === "checks") renderChecksTab();
 }
@@ -262,19 +266,19 @@ function renderChecksTab() {
     const median = s ? fmtMs(s.ms) + mark : "–";
     const loss = s ? Math.round(s.loss * 100) + "%" + mark : "–";
     const cells = [
-      !on ? "–" : !l ? "…" : l.error ? "–" : l.ms == null ? `<span class="warn">failed</span>` : fmtMs(l.ms),
+      !on ? "–" : !l ? "…" : l.error ? "–" : l.ms == null ? `<span class="warn">${tl("failed")}</span>` : fmtMs(l.ms),
       median,
       loss,
-      esc(l?.detail ?? ""),
+      esc(tlBackend(l?.detail ?? "")),
     ];
-    return { name, color: checkColor(i), samples, cells, html: `<b>${esc(targetLabel(name))}</b><br>median ${median}, loss ${loss} (last 60 s)` };
+    return { name, color: checkColor(i), samples, cells, html: `<b>${esc(targetLabel(name))}</b><br>${tl("median {ms}, loss {loss} (last 60 s)", { ms: median, loss })}` };
   });
   // the rows stay when only results change, so that a click on × isn't lost to one that arrives in the middle of it
   const body = $("checks-table").querySelector("tbody")!;
   const row = (name: string, i: number) =>
     `<tr><td title="${esc(name)}"><span class="swatch" style="color:${checkColor(i)};background:currentColor"></span>${esc(targetLabel(name))}</td>` +
     `<td class="num"></td><td class="num"></td><td class="num"></td><td></td>` +
-    `<td><button type="button" data-remove="${esc(name)}" title="Remove" aria-label="Remove ${esc(targetLabel(name))}">×</button></td></tr>`;
+    `<td><button type="button" data-remove="${esc(name)}" title="${tl("Remove")}" aria-label="${tl("Remove {name}", { name: esc(targetLabel(name)) })}">×</button></td></tr>`;
   setHtml(body, targets.map(row).join(""), ["data-remove"]);
   series.forEach((s, i) => s.cells.forEach((html, c) => setHtml(body.rows[i].cells[c + 1], html)));
   $("checks-scan").hidden = !scan;
@@ -282,9 +286,9 @@ function renderChecksTab() {
   $<HTMLButtonElement>("check-submit").disabled = full;
   $("check-full").hidden = !full;
   // instead of the graph
-  const empty = !api.hasBackend ? `<p>Needs the app or a probe.</p>`
-    : !targets.length ? `<div><p>No targets.</p><button id="checks-defaults">Use the defaults</button></div>`
-    : !on ? `<div><p>Checks are off.</p><button class="primary" id="checks-start">Start checking</button></div>`
+  const empty = !api.hasBackend ? `<p>${tl("Needs the app or a probe.")}</p>`
+    : !targets.length ? `<div><p>${tl("No targets.")}</p><button id="checks-defaults">${tl("Use the defaults")}</button></div>`
+    : !on ? `<div><p>${tl("Checks are off.")}</p><button class="primary" id="checks-start">${tl("Start checking")}</button></div>`
     : "";
   $("checks-main").classList.toggle("off", !!empty);
   $("checks-empty").hidden = !empty;
@@ -309,19 +313,19 @@ function renderRoams() {
         .reverse()
         .map(
           (e) =>
-            `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${eventKind(e)}</td><td>${esc(apLabel(e.from))}</td><td>${esc(apLabel(e.to))}</td>` +
+            `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${tl(eventKind(e))}</td><td>${esc(apLabel(e.from))}</td><td>${esc(apLabel(e.to))}</td>` +
             `<td class="num">${pair(e.rssiBefore, e.rssiAfter)}</td><td class="num">${pair(r(e.txBefore), r(e.txAfter))}</td>` +
             `<td class="num">${gap.has(e) ? (gap.get(e)! / 1000).toFixed(0) + " s" : ""}</td></tr>`,
         )
         .join("")
-    : `<tr><td colspan="7">No changes yet.</td></tr>`;
+    : `<tr><td colspan="7">${tl("No changes yet.")}</td></tr>`;
 }
 
 /** Why an empty AP change log says nothing right now; "" while it is recording. */
 function notRecording(): string {
-  if (state.mode === "survey") return "Not recording in Survey.";
-  if (!state.running) return "Not recording while paused.";
-  return recording(watcher, Date.now()) ? "" : "Not recording: no new scans.";
+  if (state.mode === "survey") return tl("Not recording in Survey.");
+  if (!state.running) return tl("Not recording while paused.");
+  return recording(watcher, Date.now()) ? "" : tl("Not recording: no new scans.");
 }
 
 /** An event is logged once it is certain but carries the time it began, so keep the log sorted. */
@@ -335,28 +339,28 @@ function logChanges(events: ApEvent[]) {
 /** The recorded changes that match Watch. */
 const shownChanges = () => state.apEvents.filter((e) => concerns(e, isWatched));
 
-const KIND_LABEL: Record<ApEvent["kind"], string> = { new: "New", lost: "Lost", back: "Back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
+const KIND_LABEL: Record<ApEvent["kind"], Key> = { new: "New", lost: "Lost", back: "Back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
 
 function renderChanges() {
   const events = shownChanges().reverse();
   $("changes-note").textContent = notRecording();
   const row = (e: ApEvent) => {
     const b = e.info;
-    const what = e.gapMs != null ? `gone for ${fmtAgo(e.gapMs)}` : e.to ? `${e.from} → ${e.to}` : "";
+    const what = e.gapMs != null ? tl("gone for {time}", { time: fmtAgo(e.gapMs) }) : e.to ? `${e.from === HIDDEN ? tl(HIDDEN) : e.from} → ${e.to}` : "";
     return (
-      `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${KIND_LABEL[e.kind]}</td><td>${esc(b.apName ?? "")}</td><td>${esc(ssidLabel(b))}</td>` +
+      `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${tl(KIND_LABEL[e.kind])}</td><td>${esc(b.apName ?? "")}</td><td>${esc(ssidLabel(b))}</td>` +
       `<td>${esc(b.bssid)}</td><td class="num">${b.rssiDbm}</td><td>${esc(what)}</td></tr>`
     );
   };
-  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">${state.apEvents.length ? "No matching changes." : "No changes yet."}</td></tr>`);
+  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">${tl(state.apEvents.length ? "No matching changes." : "No changes yet.")}</td></tr>`);
 }
 
 const explainErr = (err: string) => explain(err, state.probe ?? "", state.os, api.isProbePage);
 
 const EMPTY = {
-  scanning: () => `<p>Scanning…</p>`,
-  filtered: () => `<div><p>No BSS matches the current filters.</p><button data-empty="reset" class="primary">Reset filters</button></div>`,
-  none: () => `<div><p>No networks found.</p><button data-empty="settings" class="primary">Check probe / interface…</button></div>`,
+  scanning: () => `<p>${tl("Scanning…")}</p>`,
+  filtered: () => `<div><p>${tl("No BSS matches the current filters.")}</p><button data-empty="reset" class="primary">${tl("Reset filters")}</button></div>`,
+  none: () => `<div><p>${tl("No networks found.")}</p><button data-empty="settings" class="primary">${tl("Check probe / interface…")}</button></div>`,
   error: () => {
     const x = explainErr(state.lastError);
     return `<div><p class="err-title">${esc(x.title)}</p><p>${esc(x.hint)}</p>${actions(x.act, "data-empty")}<p class="err-raw">${esc(state.lastError)}</p></div>`;
@@ -375,15 +379,15 @@ function renderNotice() {
   let html = "";
   if (state.lastError && state.scanCount) {
     const x = explainErr(state.lastError);
-    html = `<p><b>${esc(x.title)}.</b> ${esc(x.hint)} Showing the last good scan.</p>${actions(x.act, "data-notice")}`;
+    html = `<p><b>${esc(x.title)}${isJa() ? "。" : "."}</b> ${esc(x.hint)} ${tl("Showing the last good scan.")}</p>${actions(x.act, "data-notice")}`;
   } else if (state.location === "denied" || state.location === "restricted") {
-    html = `<p><b>Location access is off</b> — macOS hides SSIDs and BSSIDs. Turn it on in System Settings › Privacy & Security › Location Services.</p>${actions("location", "data-notice")}`;
+    html = `<p><b>${tl("Location access is off")}</b> — ${tl("macOS hides SSIDs and BSSIDs. Turn it on in System Settings › Privacy & Security › Location Services.")}</p>${actions("location", "data-notice")}`;
   } else if (state.location === "notDetermined") {
-    html = `<p><b>Allow location access</b> so macOS shows SSIDs and BSSIDs.</p>${actions("location", "data-notice")}`;
+    html = `<p>${tl("<b>Allow location access</b> so macOS shows SSIDs and BSSIDs.")}</p>${actions("location", "data-notice")}`;
   }
   el.hidden = !html;
   setHtml(el, html);
-  $("btn-run").title = state.running && state.lastError ? "Scanning, but every scan is failing — see the message above (Space pauses)" : "Start / pause scanning (Space)";
+  $("btn-run").title = tl(state.running && state.lastError ? "Scanning, but every scan is failing — see the message above (Space pauses)" : "Start / pause scanning (Space)");
 }
 
 function resetFilters() {
@@ -484,7 +488,7 @@ function dropScans() {
 function setRunning(on: boolean) {
   state.running = on;
   state.scanSeq++;
-  $("btn-run").textContent = on ? "Pause" : "Start";
+  setLive($("btn-run"), () => tl(on ? "Pause" : "Start"));
   $("btn-run").classList.toggle("paused", !on);
   window.clearTimeout(timer);
   if (on) {
@@ -515,6 +519,9 @@ function bind() {
   bindKeys();
 }
 
+/** What to redo when the language changes, besides the page (setLang) and render(). */
+const onLang: (() => void)[] = [];
+
 /** What a desktop window does and a web page doesn't. Only in the app, not on the page a probe serves. */
 function bindWindow() {
   if (!api.isTauri) return;
@@ -532,15 +539,18 @@ function bindWindow() {
   root.classList.add("mac");
   document.querySelector<HTMLElement>(".toolbar")!.dataset.tauriDragRegion = "deep";
   api.onFullscreen((on) => root.classList.toggle("fullscreen", on)).catch(console.error);
-  installMenuBar({
-    settings: () => $("btn-settings").click(),
-    csv: exportCsv,
-    json: exportJson,
-    clear: confirmClear,
-    scanner: () => setMode("scanner"),
-    survey: () => setMode("survey"),
-    checks: () => setMode("checks"),
-  }).catch(console.error);
+  const menuBar = () =>
+    installMenuBar({
+      settings: () => $("btn-settings").click(),
+      csv: exportCsv,
+      json: exportJson,
+      clear: confirmClear,
+      scanner: () => setMode("scanner"),
+      survey: () => setMode("survey"),
+      checks: () => setMode("checks"),
+    }).catch(console.error);
+  menuBar();
+  onLang.push(menuBar);
 }
 
 /** Scan controls, mode switch, source (probe / interface) and the filters. */
@@ -598,10 +608,10 @@ function bindToolbar() {
     render();
   };
   $("btn-view").onclick = () => {
-    const items: MenuEntry[] = [{ text: "Hidden SSIDs", checked: state.showHidden, action: toggle("showHidden") }];
+    const items: MenuEntry[] = [{ text: tl("Hidden SSIDs"), checked: state.showHidden, action: toggle("showHidden") }];
     if (state.mode === "scanner") {
-      items.push({ text: "Only Current Networks", checked: state.onlyCurrent, action: toggle("onlyCurrent") });
-      items.push("-", { text: "Charts", checked: state.charts, action: () => showCharts(!state.charts) });
+      items.push({ text: tl("Only Current Networks"), checked: state.onlyCurrent, action: toggle("onlyCurrent") });
+      items.push("-", { text: tl("Charts"), checked: state.charts, action: () => showCharts(!state.charts) });
     }
     popupMenu(items, $("btn-view"));
   };
@@ -641,8 +651,8 @@ function bindTable() {
     const t = selectedTrack();
     if (act === "copy") {
       await navigator.clipboard.writeText(detailsText($("details")));
-      btn!.textContent = "Copied";
-      setTimeout(() => (btn!.textContent = "Copy text"), 1500);
+      btn!.textContent = tl("Copied");
+      setTimeout(() => (btn!.textContent = tl("Copy text")), 1500);
     } else if (act === "close") {
       select(null);
     } else if (act === "json" && t) {
@@ -692,10 +702,10 @@ function bindMenu() {
   $("btn-menu").onclick = () =>
     popupMenu(
       [
-        { text: "Table as CSV…", action: exportCsv },
-        { text: "Session Log (JSON)…", action: exportJson },
+        { text: tl("Table as CSV…"), action: exportCsv },
+        { text: tl("Session Log (JSON)…"), action: exportJson },
         "-",
-        { text: "Clear Session…", action: confirmClear },
+        { text: tl("Clear Session…"), action: confirmClear },
       ],
       $("btn-menu"),
     );
@@ -720,6 +730,15 @@ function bindMenu() {
   const theme = $<HTMLSelectElement>("sel-theme");
   theme.value = document.documentElement.dataset.theme ?? "";
   theme.onchange = () => setTheme(theme.value);
+  const lang = $<HTMLSelectElement>("sel-lang");
+  lang.value = load(LANG_KEY) ?? "";
+  lang.onchange = () => {
+    save(LANG_KEY, lang.value);
+    setLang(lang.value);
+    onLang.forEach((f) => f());
+    render();
+    renderChecks();
+  };
   // "Follow system": CSS switches by itself; BSS colours are computed per theme, so redo them
   window.matchMedia?.("(prefers-color-scheme: light)").addEventListener("change", () => {
     if (document.documentElement.dataset.theme) return;
@@ -745,12 +764,12 @@ function bindSettings() {
   $("st-update").onclick = open;
   $("btn-oui").onclick = async () => {
     const st = $("oui-status");
-    st.textContent = "Downloading IEEE OUI registry…";
+    setLive(st, () => tl("Downloading IEEE OUI registry…"));
     try {
       const n = await api.updateOui();
-      st.textContent = `Loaded ${n.toLocaleString()} OUIs. Applies from the next scan.`;
+      setLive(st, () => tl("Loaded {n} OUIs. Applies from the next scan.", { n: n.toLocaleString() }));
     } catch (e) {
-      st.textContent = String(e);
+      setLive(st, () => String(e));
     }
   };
   $("btn-loc").onclick = () => requestLocation();
@@ -779,9 +798,9 @@ function bindChecks() {
   record.innerHTML = RECORDS.map((r) => `<option>${r}</option>`).join("");
   const setKind = () => {
     const [label, example] = {
-      ping4: ["Host", "name, IPv4 or gateway"],
-      ping6: ["Host", "name, IPv6 or gateway"],
-      dns: ["Name", record.value === "PTR" ? "192.0.2.1" : "example.com"],
+      ping4: [tl("Host"), tl("name, IPv4 or gateway")],
+      ping6: [tl("Host"), tl("name, IPv6 or gateway")],
+      dns: [tl("Name"), record.value === "PTR" ? "192.0.2.1" : "example.com"],
       http: ["URL", "https://example.com/"],
     }[kind.value]!;
     $("check-host-label").textContent = label;
@@ -794,12 +813,13 @@ function bindChecks() {
   };
   kind.onchange = record.onchange = setKind;
   setKind();
+  onLang.push(setKind);
   host.oninput = () => say("");
   $("check-add").onsubmit = (e) => {
     e.preventDefault();
     try {
       const target = makeTarget(kind.value, host.value, record.value, server.value);
-      if (state.checkTargets.includes(target)) throw "Already in the list.";
+      if (state.checkTargets.includes(target)) throw tl("Already in the list.");
       setTargets([...state.checkTargets, target]);
       host.value = "";
       say("");
@@ -1015,33 +1035,35 @@ async function loadInterfaces() {
   try {
     const ifs = await api.listInterfaces(state.probe);
     $("sel-iface").innerHTML =
-      `<option value="">(default)</option>` + ifs.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}${i.mac ? " — " + esc(i.mac) : ""}</option>`).join("");
+      `<option value=""></option>` + ifs.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}${i.mac ? " — " + esc(i.mac) : ""}</option>`).join("");
+    setLive($("sel-iface").querySelector("option")!, () => tl("(default)"));
   } catch (e) {
-    $("sel-iface").innerHTML = `<option value="">${api.hasBackend ? "(none found)" : "(desktop app only)"}</option>`;
+    $("sel-iface").innerHTML = `<option value=""></option>`;
+    setLive($("sel-iface").querySelector("option")!, () => tl(api.hasBackend ? "(none found)" : "(desktop app only)"));
     setWarning(explainErr(String(e)).title, String(e));
   }
 }
 
-const PROBE_HINT = $("probe-status").innerHTML;
+const PROBE_HINT = [...$("probe-status").childNodes];
 
 /** Under the Probe field: which probe answered (version, OS), or why none did. */
 async function showProbeStatus() {
   const el = $("probe-status");
   const p = state.probe;
   if (!p) {
-    el.innerHTML = PROBE_HINT;
+    setLive(el, PROBE_HINT);
     return;
   }
-  el.textContent = `Connecting to ${p}…`;
+  setLive(el, () => tl("Connecting to {probe}…", { probe: p }));
   try {
     const i = await api.probeInfo(p);
     if (p !== state.probe) return; // changed while waiting
     probeOs = i?.os ?? "";
-    el.textContent = i?.app === "wifisight-probe" ? `Connected: ${i.app} ${i.version} (${i.os})` : `${p} answered, but it isn't a WiFiSight probe.`;
+    setLive(el, () => (i?.app === "wifisight-probe" ? `${tl("Connected")}: ${i.app} ${i.version} (${i.os})` : tl("{probe} answered, but it isn't a WiFiSight probe.", { probe: p })));
   } catch (e) {
     if (p !== state.probe) return;
     // probe_get: a body that isn't JSON, or an HTTP error for "/" (a probe always answers it) = another web server
-    el.textContent = /bad response|: HTTP \d{3}:/.test(String(e)) ? `${p} answered, but it isn't a WiFiSight probe.` : `Not reachable: ${e}`;
+    setLive(el, () => (/bad response|: HTTP \d{3}:/.test(String(e)) ? tl("{probe} answered, but it isn't a WiFiSight probe.", { probe: p }) : `${tl("Not reachable")}: ${e}`));
   }
 }
 
@@ -1052,37 +1074,39 @@ async function showProbeStatus() {
 async function checkForUpdate(manual: boolean) {
   const st = $("update-status");
   const btn = $<HTMLButtonElement>("btn-update");
-  if (manual) st.textContent = "Checking…";
+  if (manual) setLive(st, () => tl("Checking…"));
   btn.disabled = true;
-  let failed = "Update check failed";
+  let failed: Key = "Update check failed";
   try {
     const update = await api.checkUpdate($<HTMLInputElement>("chk-beta").checked);
     if (!update) {
       $("st-update").hidden = true; // e.g. a beta found earlier, before "Include beta releases" was turned off
-      if (manual) st.textContent = "Up to date.";
+      if (manual) setLive(st, () => tl("Up to date."));
       return;
     }
-    st.textContent = `v${update.version} is available.`;
-    $("st-update").textContent = `v${update.version} available`;
+    setLive(st, () => tl("v{v} is available.", { v: update.version }));
+    setLive($("st-update"), () => tl("v{v} available", { v: update.version }));
     $("st-update").hidden = false;
     if (!manual) return;
     if (!state.installable) {
-      if (await api.ask(`WiFiSight v${update.version} is available. Open the download page?`)) await api.openReleases();
+      if (await api.ask(tl("WiFiSight v{v} is available. Open the download page?", { v: update.version }))) await api.openReleases();
       return;
     }
-    if (!(await api.ask(`WiFiSight v${update.version} is available. Update and restart now?\nSurvey data is autosaved.`))) return;
+    if (!(await api.ask(tl("WiFiSight v{v} is available. Update and restart now?\nSurvey data is autosaved.", { v: update.version })))) return;
     failed = "Update failed";
     let total = 0;
     let got = 0;
     await update.downloadAndInstall((e) => {
       if (e.event === "Started") total = e.data.contentLength ?? 0;
       else if (e.event === "Progress") got += e.data.chunkLength;
-      const msg = total ? `Downloading update… ${Math.floor((got / total) * 100)}%` : "Downloading update…";
-      st.textContent = $("st-warn").textContent = e.event === "Finished" ? "Installing update…" : msg;
+      const msg = tl("Downloading update…") + (total ? ` ${Math.floor((got / total) * 100)}%` : "");
+      const now = e.event === "Finished" ? tl("Installing update…") : msg;
+      setLive(st, () => now);
+      $("st-warn").textContent = now;
     });
     await api.relaunch(); // Windows: the NSIS installer has already closed the app
   } catch (e) {
-    if (manual) st.textContent = `${failed}: ${e}`;
+    if (manual) setLive(st, () => `${tl(failed)}: ${e}`);
     // replace "Installing update…" in the status bar, which stays while scanning is paused
     if (failed === "Update failed") $("st-warn").textContent = st.textContent;
   } finally {
@@ -1104,11 +1128,13 @@ async function init() {
   state.installable = info.installable;
   for (const id of ["btn-update", "chk-autoupdate", "chk-beta"]) $<HTMLInputElement>(id).disabled = !api.isTauri;
   $("st-platform").textContent = `${info.os}${info.arch ? "/" + info.arch : ""} · v${info.version}`;
-  $("oui-status").textContent = api.isProbePage
-    ? "Vendor names come from the probe (wifisight-cli --oui)."
-    : info.ouiEntries
-      ? `${info.ouiEntries.toLocaleString()} OUIs loaded.`
-      : "Not loaded.";
+  setLive($("oui-status"), () =>
+    api.isProbePage
+      ? tl("Vendor names come from the probe (wifisight-cli --oui).")
+      : info.ouiEntries
+        ? tl("{n} OUIs loaded.", { n: info.ouiEntries.toLocaleString() })
+        : tl("Not loaded."),
+  );
   $<HTMLButtonElement>("btn-oui").disabled = !api.isTauri;
   document.querySelectorAll<HTMLElement>(".loc-row").forEach((el) => (el.hidden = !info.locationStatus));
   if (api.isTauri && !info.ouiEntries) $("btn-oui").click(); // first run: fetch vendor DB without making the user hunt for it

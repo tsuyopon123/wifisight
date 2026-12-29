@@ -2,6 +2,7 @@
 // Backend abstraction: Tauri commands when running in the app; the probe's own HTTP API on the page a
 // probe serves at /ui (`npm run build:probe`). In a plain browser (`npm run dev`) scanning reports an error.
 
+import { tl } from "./i18n";
 import type { CheckResult, Interface, LinkInfo, PlatformInfo, ProbeInfo, Snapshot } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -161,6 +162,6 @@ export async function autosaveRead(): Promise<string | null> {
 }
 
 export async function ask(message: string): Promise<boolean> {
-  if (isTauri) return (await import("@tauri-apps/plugin-dialog")).ask(message, { kind: "warning" });
+  if (isTauri) return (await import("@tauri-apps/plugin-dialog")).ask(message, { kind: "warning", okLabel: tl("Yes"), cancelLabel: tl("No") });
   return window.confirm(message);
 }
