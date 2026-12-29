@@ -1,6 +1,6 @@
 import type { CheckSample } from "./checks";
 import type { Band, Sample, Track } from "./types";
-import { cssVar, esc, ssidLabel, withAlpha } from "./util";
+import { esc, ssidLabel, withAlpha } from "./util";
 
 export type Tab = "signal" | "2.4" | "5" | "6" | "load";
 
@@ -105,8 +105,7 @@ export class ChartView {
   draw(tab: Tab, tracks: Track[], selected: string | null, now: number, windowMs: number, latestScan: number) {
     this.hits = [];
     if (tab === "signal") this.signal(tracks, selected, now, windowMs);
-    else if (tab === "load") this.load(tracks.filter((t) => t.lastSeen >= latestScan));
-    else this.spectrum(tab, tracks.filter((t) => t.lastSeen >= latestScan), selected);
+    else if (tab !== "load") this.spectrum(tab, tracks.filter((t) => t.lastSeen >= latestScan), selected);
   }
 
   /** Returns best hit at mouse position (smaller score = better). */
@@ -335,68 +334,6 @@ export class ChartView {
       });
     }
     c.restore();
-  }
-
-  // ───────────────────────── Channel utilization ─────────────────────────
-
-  private load(tracks: Track[]) {
-    const x = setup(this.canvas);
-    const { c } = x;
-    const bands: ("2.4" | "5" | "6")[] = ["2.4", "5", "6"];
-    const rowH = (x.h - 8) / 3;
-    bands.forEach((band, bi) => {
-      const y0 = 4 + bi * rowH;
-      const chs = CHANNELS[band].filter((ch) => band !== "6" || (ch - 1) % 4 === 0);
-      const data = chs.map((ch) => {
-        const f = chFreq(band, ch);
-        const over = tracks.filter((t) => t.info.band === band && t.info.freqLowMhz < f + 10 && t.info.freqHighMhz > f - 10);
-        const prim = over.filter((t) => t.info.channel === ch);
-        const strong = over.filter((t) => t.info.rssiDbm > -70);
-        // AP-reported airtime; only nearby BSSs, since a far AP's view says little about this spot
-        const util = Math.max(-1, ...strong.map((t) => t.info.bssLoad?.channelUtilizationPct ?? -1));
-        return { ch, n: over.length, prim: prim.length, util, strong: strong.length };
-      });
-      const l = 56, r = 10, bw = (x.w - l - r) / data.length;
-      const ih = rowH - 34;
-      c.fillStyle = x.fg2;
-      c.textAlign = "left";
-      c.textBaseline = "top";
-      c.font = "600 11px " + cssVar("--sans");
-      c.fillText(`${band} GHz`, 6, y0 + 2);
-      c.font = "10px " + cssVar("--sans");
-      c.fillStyle = x.fg3;
-      c.fillText("util %", 6, y0 + 16);
-      if (bi === 0) {
-        c.textAlign = "right";
-        c.fillText("bar = max channel utilization of BSSs above −70 dBm · number = BSS count (grey, no bar = no BSS Load data)", x.w - 10, y0 + 2);
-        c.textAlign = "left";
-      }
-      data.forEach((d, i) => {
-        const px = l + i * bw;
-        const base = y0 + 14 + ih;
-        const bh = d.util >= 0 ? Math.max(1, (d.util / 100) * ih) : 0;
-        c.fillStyle = x.bg2;
-        c.fillRect(px + 1, y0 + 14, bw - 2, ih);
-        c.fillStyle = `hsl(${120 - Math.min(d.util, 100) * 1.2} 75% 50%)`;
-        c.fillRect(px + 1, base - bh, bw - 2, bh);
-        c.textAlign = "center";
-        if (d.n && bw > 12) {
-          c.fillStyle = d.util >= 0 ? x.fg : x.fg3;
-          c.textBaseline = "bottom";
-          c.fillText(String(d.n), px + bw / 2, base - bh - 1);
-        }
-        const showLabel = band !== "6" ? bw > 16 || i % 2 === 0 : (d.ch - 1) % 16 === 4 || bw > 18;
-        if (showLabel) {
-          c.fillStyle = x.fg3;
-          c.textBaseline = "top";
-          c.fillText(String(d.ch), px + bw / 2, base + 3);
-        }
-        const tip = `<b>${band} GHz ch ${d.ch}</b><br>${
-          d.util >= 0 ? `utilization ${d.util.toFixed(0)}% (max of BSSs above −70 dBm)` : "no BSS Load data from BSSs above −70 dBm"
-        }<br>${d.n} BSS overlapping (${d.prim} primary)<br>${d.strong} stronger than −70 dBm`;
-        this.hits.push({ test: (mx, my) => (mx >= px && mx < px + bw && my >= y0 && my < y0 + rowH ? 0 : Infinity), hit: { bssid: "", html: tip } });
-      });
-    });
   }
 }
 
