@@ -46,7 +46,7 @@ export function explain(err: string, probe: string, os: string, probePage: boole
     if (os === "macos")
       return { title: "Location access is off", hint: "macOS only lets apps scan Wi-Fi with Location Services on: System Settings › Privacy & Security › Location Services.", act: "location" };
     if (os === "windows")
-      return { title: "Location access is off", hint: "Windows needs Settings › Privacy & security › Location › “Let desktop apps access your location” to scan Wi-Fi.", act: "settings" };
+      return { title: "Location access is off", hint: "To scan Wi-Fi, turn on Location services, then “Let desktop apps access your location”, in Settings › Privacy & security › Location.", act: "settings" };
     return { title: "Scanning isn't permitted", hint: "Active scans need CAP_NET_ADMIN: sudo setcap cap_net_admin+ep <path to wifisight>, or run NetworkManager.", act: "settings" };
   }
   if (e.includes("no wi-fi interface"))
