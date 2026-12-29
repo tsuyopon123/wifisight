@@ -4,14 +4,16 @@ import * as survey from "./survey";
 import { detailsText, renderDetails } from "./details";
 import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState } from "./table";
 import { eventKind, eventsCsv, gaps, linkChange, linkText } from "./link";
+import { changesCsv, concerns, detect, newWatcher, recording } from "./changes";
+import { checkError, DEFAULT_TARGETS, fmtMs, makeTarget, MAX_TARGETS, parseTargets, RECORDS, stats, targetLabel, type CheckSample } from "./checks";
 import { installMenuBar, popupMenu, type MenuEntry } from "./menu";
-import { actions, explain } from "./errors";
-import type { Band, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
-import { $, colorFor, csvCell, esc, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn } from "./util";
+import { actions, explain, isStale } from "./errors";
+import type { ApEvent, Band, BssInfo, LinkEvent, LinkInfo, Snapshot, Track } from "./types";
+import { $, colorFor, csvCell, esc, fmtAgo, isLight, keepFocus, load, matchFilter, placeTip, save, setHtml, setOn, ssidLabel } from "./util";
 
 const ALL_BANDS: Band[] = ["2.4", "5", "6"];
 /** Text people copy out of the app; the same list as `user-select: text` in styles.css. */
-const SELECTABLE = "#details, #roams-table td, .err-raw, #probe-status";
+const SELECTABLE = "#details, #roams-table td, #changes-table td, .err-raw, #probe-status";
 const onMac = navigator.userAgent.includes("Macintosh");
 
 const state = {
@@ -19,7 +21,7 @@ const state = {
   intervalMs: 0,
   iface: null as string | null,
   probe: null as string | null,
-  mode: "scanner" as "scanner" | "survey",
+  mode: "scanner" as "scanner" | "survey" | "checks",
   bands: new Set<Band>(ALL_BANDS),
   filter: "",
   showHidden: true,
@@ -36,6 +38,11 @@ const state = {
   link: null as LinkInfo | null,
   // ponytail: in-memory, capped; C3 (disk log) can persist it
   linkEvents: [] as LinkEvent[],
+  apEvents: [] as ApEvent[], // capped like linkEvents
+  watch: load("wifisight.watch") ?? "", // filter for the AP change log: what to show, not what to record
+  checksOn: load("wifisight.checks") === "1",
+  checkTargets: parseTargets(load("wifisight.checkTargets") ?? DEFAULT_TARGETS),
+  checks: new Map<string, CheckSample[]>(), // per target; an hour at most
   os: "",
   installable: false,
   location: null as string | null,
@@ -43,11 +50,18 @@ const state = {
   table: { sortKey: "rssi", sortAsc: false, selected: null } as TableState,
 };
 
+let watcher = newWatcher();
 const chart = new ChartView($<HTMLCanvasElement>("chart"));
+const checksChart = new ChartView($<HTMLCanvasElement>("checks-chart"));
+let checksHistoryMs = 300000;
+let checksSince = 0; // when they were switched on
 let timer: number | undefined;
 let scanning = false;
 let gen = 0; // bumped by dropScans; scans started before it are dropped
 let linkBusy = false;
+let checksGen = 0; // bumped when the results so far no longer apply
+const checksBusy = new Set<string>();
+let probeOs = ""; // of the probe in the settings, once it has answered
 let linkGen = 0; // bumped when the interface / probe changes, so the switch isn't logged as a roam
 let linkKnown = false; // the first answer after a reset only sets the baseline
 
@@ -61,9 +75,11 @@ function visibleTracks(): Track[] {
   );
 }
 
+const isWatched = (b: BssInfo) => matchFilter({ info: b } as Track, state.watch);
+
 const selectedTrack = () => (state.table.selected ? state.tracks.get(state.table.selected) : undefined);
 
-function ingest(s: Snapshot) {
+function ingest(s: Snapshot, old: boolean) {
   const ts = s.timestampMs;
   state.scanSeq++;
   // MLO = the OS reports ≥2 connected BSSIDs of one AP MLD (Linux lists every link; macOS/Windows only one)
@@ -72,6 +88,8 @@ function ingest(s: Snapshot) {
   state.connLabel = conn.length
     ? `connected: ${conn[0].ssid} · ${conn.map((b) => `${b.band} GHz ch ${b.channel}`).join(" + ")}${links(conn[0]) > 1 ? " (MLO)" : ""}`
     : "";
+  // the change log is for a radio that stays put; in a survey APs come and go because the user walks
+  if (state.mode !== "survey" && !isStale(s)) logChanges(detect(watcher, s.bss, ts));
   for (const b of s.bss) {
     let t = state.tracks.get(b.bssid);
     if (!t) {
@@ -94,7 +112,8 @@ function ingest(s: Snapshot) {
   state.scanCount++;
   state.lastInterface = s.interface;
   setWarning(s.warnings.join(" · "), s.warnings.join("\n"));
-  survey.onSnapshot(s);
+  if (old) survey.onScanDropped();
+  else survey.onSnapshot(s);
 }
 
 /** Status-bar warning; `detail` goes in the tooltip. */
@@ -113,6 +132,7 @@ function render() {
   setEmpty(!state.scanCount ? (state.lastError ? "error" : "scanning") : rows.length ? null : state.tracks.size ? "filtered" : "none");
   renderNotice();
   renderChart();
+  if ($<HTMLDialogElement>("dlg-changes").open) renderChanges();
   const sel = selectedTrack();
   $("details").hidden = !sel;
   if (sel) renderDetails($("details"), sel);
@@ -136,6 +156,9 @@ function renderStatus() {
   $("st-roams").hidden = !state.linkEvents.length;
   $("st-roams").textContent = `${n} roam${n === 1 ? "" : "s"}`;
   if ($<HTMLDialogElement>("dlg-roams").open) renderRoams();
+  const c = shownChanges().length;
+  $("st-changes").hidden = !state.scanCount && !state.apEvents.length;
+  $("st-changes").textContent = `${c || "No"} AP change${c === 1 ? "" : "s"}${notRecording() ? " (not recording)" : ""}`;
 }
 
 /** Forget the current link (and drop polls in flight): the next answer comes from another radio. */
@@ -165,6 +188,109 @@ async function pollLink() {
   }
 }
 
+/** Every 5 s, scanning or not. Each target on its own, so one that times out doesn't slow the others down. */
+function pollChecks() {
+  if (state.checksOn && api.hasBackend) state.checkTargets.forEach(runCheck);
+}
+
+async function runCheck(target: string) {
+  if (checksBusy.has(target)) return;
+  checksBusy.add(target);
+  const g = checksGen;
+  const t = Date.now();
+  const scan = t < radioBusyUntil; // only at the start: one that times out nearly always meets the next scan
+  let s: Omit<CheckSample, "t" | "scan">;
+  try {
+    const r = await api.netCheck(target, 1, state.probe);
+    s = { ms: r.ok ? (r.ms[0] ?? null) : null, detail: r.detail };
+  } catch (e) {
+    s = { ms: null, detail: checkError(e), error: true };
+  }
+  if (g !== checksGen) return;
+  checksBusy.delete(target);
+  state.checks.set(target, [...(state.checks.get(target) ?? []), { t, ...s, scan }].slice(-720));
+  renderChecks();
+}
+
+/** The targets, or where they are checked from, changed: forget the results, but those of `keep`. */
+function resetChecks(keep: string[] = []) {
+  checksGen++;
+  checksBusy.clear(); // an unreachable probe would block the new ones until its timeout
+  for (const t of [...state.checks.keys()]) if (!keep.includes(t)) state.checks.delete(t);
+  renderChecks();
+}
+
+function setTargets(targets: string[]) {
+  state.checkTargets = targets;
+  save("wifisight.checkTargets", targets.join("\n"));
+  resetChecks(targets);
+  pollChecks();
+  survey.render(); // offers them too
+}
+
+/** The latest result, unless it is from before the checks were switched on again. */
+function latest(target: string): CheckSample | undefined {
+  const s = state.checks.get(target)?.slice(-1)[0];
+  return s && s.t >= checksSince ? s : undefined;
+}
+
+function renderChecks() {
+  const targets = state.checksOn ? state.checkTargets : [];
+  const st = $("st-checks");
+  st.hidden = !targets.length;
+  const ok = targets.filter((t) => latest(t)?.ms != null).length;
+  st.textContent = targets.some(latest) ? `checks ${ok}/${targets.length} OK` : "checks…";
+  st.classList.toggle("warn", targets.some((t) => latest(t)?.ms === null));
+  if (state.mode === "checks") renderChecksTab();
+}
+
+/** One colour per target, by its place in the list: hues spread by the golden angle stay apart. */
+const checkColor = (i: number) => `hsl(${(210 + i * 137.508) % 360} 70% ${isLight() ? 42 : 60}%)`;
+
+function renderChecksTab() {
+  const targets = state.checkTargets;
+  const on = state.checksOn && api.hasBackend;
+  let scan = false;
+  const now = Date.now();
+  const series = targets.map((name, i) => {
+    const samples = state.checks.get(name) ?? [];
+    const l = latest(name);
+    const s = stats(samples, now);
+    scan ||= !!s?.scan;
+    const mark = s?.scan ? "*" : "";
+    const median = s ? fmtMs(s.ms) + mark : "–";
+    const loss = s ? Math.round(s.loss * 100) + "%" + mark : "–";
+    const cells = [
+      !on ? "–" : !l ? "…" : l.error ? "–" : l.ms == null ? `<span class="warn">failed</span>` : fmtMs(l.ms),
+      median,
+      loss,
+      esc(l?.detail ?? ""),
+    ];
+    return { name, color: checkColor(i), samples, cells, html: `<b>${esc(targetLabel(name))}</b><br>median ${median}, loss ${loss} (last 60 s)` };
+  });
+  // the rows stay when only results change, so that a click on × isn't lost to one that arrives in the middle of it
+  const body = $("checks-table").querySelector("tbody")!;
+  const row = (name: string, i: number) =>
+    `<tr><td title="${esc(name)}"><span class="swatch" style="color:${checkColor(i)};background:currentColor"></span>${esc(targetLabel(name))}</td>` +
+    `<td class="num"></td><td class="num"></td><td class="num"></td><td></td>` +
+    `<td><button type="button" data-remove="${esc(name)}" title="Remove" aria-label="Remove ${esc(targetLabel(name))}">×</button></td></tr>`;
+  setHtml(body, targets.map(row).join(""), ["data-remove"]);
+  series.forEach((s, i) => s.cells.forEach((html, c) => setHtml(body.rows[i].cells[c + 1], html)));
+  $("checks-scan").hidden = !scan;
+  const full = targets.length >= MAX_TARGETS;
+  $<HTMLButtonElement>("check-submit").disabled = full;
+  $("check-full").hidden = !full;
+  // instead of the graph
+  const empty = !api.hasBackend ? `<p>Needs the app or a probe.</p>`
+    : !targets.length ? `<div><p>No targets.</p><button id="checks-defaults">Use the defaults</button></div>`
+    : !on ? `<div><p>Checks are off.</p><button class="primary" id="checks-start">Start checking</button></div>`
+    : "";
+  $("checks-main").classList.toggle("off", !!empty);
+  $("checks-empty").hidden = !empty;
+  setHtml($("checks-empty"), empty);
+  checksChart.latency(series, now, checksHistoryMs);
+}
+
 /** "hall-1 (aa:bb:…)" from the scanned BSS (or AP MLD) with that address. */
 function apLabel(bssid: string | null): string {
   if (!bssid) return "";
@@ -188,6 +314,40 @@ function renderRoams() {
         )
         .join("")
     : `<tr><td colspan="7">No changes yet.</td></tr>`;
+}
+
+/** Why an empty AP change log says nothing right now; "" while it is recording. */
+function notRecording(): string {
+  if (state.mode === "survey") return "Not recording in Survey.";
+  if (!state.running) return "Not recording while paused.";
+  return recording(watcher, Date.now()) ? "" : "Not recording: no new scans.";
+}
+
+/** An event is logged once it is certain but carries the time it began, so keep the log sorted. */
+function logChanges(events: ApEvent[]) {
+  if (!events.length) return;
+  const all = [...state.apEvents, ...events].sort((a, b) => a.t - b.t);
+  let extra = all.length - 1000; // full: drop the oldest, those that Watch hides first
+  state.apEvents = all.filter((e) => extra <= 0 || concerns(e, isWatched) || extra-- <= 0).slice(-1000);
+}
+
+/** The recorded changes that match Watch. */
+const shownChanges = () => state.apEvents.filter((e) => concerns(e, isWatched));
+
+const KIND_LABEL: Record<ApEvent["kind"], string> = { new: "New", lost: "Lost", back: "Back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
+
+function renderChanges() {
+  const events = shownChanges().reverse();
+  $("changes-note").textContent = notRecording();
+  const row = (e: ApEvent) => {
+    const b = e.info;
+    const what = e.gapMs != null ? `gone for ${fmtAgo(e.gapMs)}` : e.to ? `${e.from} → ${e.to}` : "";
+    return (
+      `<tr><td>${new Date(e.t).toLocaleTimeString()}</td><td>${KIND_LABEL[e.kind]}</td><td>${esc(b.apName ?? "")}</td><td>${esc(ssidLabel(b))}</td>` +
+      `<td>${esc(b.bssid)}</td><td class="num">${b.rssiDbm}</td><td>${esc(what)}</td></tr>`
+    );
+  };
+  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">${state.apEvents.length ? "No matching changes." : "No changes yet."}</td></tr>`);
 }
 
 const explainErr = (err: string) => explain(err, state.probe ?? "", state.os, api.isProbePage);
@@ -240,16 +400,52 @@ function renderChart() {
   $("history-field").style.visibility = state.tab === "signal" ? "visible" : "hidden";
 }
 
+/** Until when the radio may be away from its channel: scans disturb connectivity checks. */
+let radioBusyUntil = 0;
+const holds = new Set<symbol>();
+let held = false; // no scan has succeeded since the last hold
+const SCAN_MS = 8000; // ponytail: the longest a radio scans (6 GHz); ask the driver if that is too coarse
+let oldUntil = 0; // until then the OS may still list what it heard before the last hold
+
+/** Is a scan over when the call returns? If not, it returned what the OS had from before, and the radio scans on. */
+function scansFinish(): boolean {
+  if (state.probe) return probeOs !== "" && probeOs !== "windows"; // Windows: a fixed wait, too short with 6 GHz
+  return api.isProbePage ? state.os !== "windows" : state.os === "macos";
+}
+
+/** No new scans until `release`; `ready` once the radio is back on its channel. */
+function holdScans(): { ready: Promise<void>; release(): void } {
+  const h = Symbol();
+  holds.add(h);
+  const idle = async () => {
+    while (holds.has(h) && Date.now() < radioBusyUntil) await new Promise((r) => setTimeout(r, 100));
+  };
+  return {
+    ready: idle(),
+    release() {
+      held = true;
+      if (!holds.delete(h) || holds.size || !state.running) return;
+      window.clearTimeout(timer); // the scan that ended meanwhile has set it
+      scanOnce();
+    },
+  };
+}
+
 async function scanOnce() {
-  if (scanning) return;
+  if (scanning || holds.size) return;
   scanning = true;
+  const started = Date.now();
+  radioBusyUntil = Infinity;
   const t0 = performance.now();
   const g = gen;
   try {
-    const s = await api.scan(state.iface, state.probe);
+    const s = await api.scan(state.iface, state.probe, state.intervalMs >= 30000);
     if (g === gen) {
       state.lastError = "";
-      ingest(s);
+      if (held) oldUntil = started + SCAN_MS;
+      held = false;
+      ingest(s, Date.now() < oldUntil && !scansFinish()); // old: heard at the previous spot of the survey
+      if (state.probe && !probeOs) showProbeStatus(); // it was down when asked
     }
   } catch (e) {
     if (g === gen) {
@@ -262,6 +458,7 @@ async function scanOnce() {
   } finally {
     if (g !== gen) survey.onScanDropped();
     scanning = false;
+    radioBusyUntil = scansFinish() ? Date.now() : started + SCAN_MS;
     render();
   }
   if (state.running) {
@@ -273,6 +470,7 @@ async function scanOnce() {
 /** Void every scan so far, finished or in flight: the user may have moved, or the radio changed. */
 function dropScans() {
   gen++;
+  watcher = newWatcher();
   survey.onScanReset();
 }
 
@@ -305,6 +503,7 @@ function bind() {
   bindChart();
   bindMenu();
   bindSettings();
+  bindChecks();
   bindExports();
   bindKeys();
 }
@@ -333,6 +532,7 @@ function bindWindow() {
     clear: confirmClear,
     scanner: () => setMode("scanner"),
     survey: () => setMode("survey"),
+    checks: () => setMode("checks"),
   }).catch(console.error);
 }
 
@@ -355,7 +555,12 @@ function bindToolbar() {
     state.probe = (e.target as HTMLInputElement).value.trim() || null;
     save("wifisight.probe", state.probe ?? "");
     state.iface = null;
-    resetLink(); // now, not after loadInterfaces: a poll in between would log local → probe as a roam
+    probeOs = "";
+    // now, not after loadInterfaces: a poll in between would log local → probe as a roam,
+    // and a survey point would mix the old radio's signal with the new one's latency
+    resetLink();
+    resetChecks();
+    dropScans();
     loadInterfaces().then(clearSession);
   };
   $<HTMLSelectElement>("sel-iface").onchange = (e) => {
@@ -450,18 +655,7 @@ function bindChart() {
     renderChart();
   };
   const canvas = $<HTMLCanvasElement>("chart");
-  const tip = $("tooltip");
-  canvas.onmousemove = (e) => {
-    const h = chart.hitTest(e.offsetX, e.offsetY);
-    if (!h) {
-      tip.hidden = true;
-      return;
-    }
-    tip.innerHTML = h.html;
-    tip.hidden = false;
-    placeTip(tip, e, canvas.clientWidth);
-  };
-  canvas.onmouseleave = () => (tip.hidden = true);
+  bindTip(canvas, $("tooltip"), chart);
   canvas.onclick = (e) => {
     const h = chart.hitTest(e.offsetX, e.offsetY);
     if (h?.bssid) select(h.bssid, true);
@@ -555,6 +749,92 @@ function bindSettings() {
   }
 }
 
+/** The Checks tab. */
+function bindChecks() {
+  const on = $<HTMLInputElement>("chk-checks");
+  on.checked = state.checksOn;
+  on.onchange = () => {
+    state.checksOn = on.checked;
+    checksSince = Date.now();
+    save("wifisight.checks", on.checked ? "1" : "0");
+    resetChecks(state.checkTargets);
+    pollChecks();
+  };
+  const kind = $<HTMLSelectElement>("check-kind");
+  const host = $<HTMLInputElement>("check-host");
+  const record = $<HTMLSelectElement>("check-record");
+  const server = $<HTMLInputElement>("check-server");
+  const error = $("check-error");
+  record.innerHTML = RECORDS.map((r) => `<option>${r}</option>`).join("");
+  const setKind = () => {
+    const [label, example] = {
+      ping4: ["Host", "name, IPv4 or gateway"],
+      ping6: ["Host", "name, IPv6 or gateway"],
+      dns: ["Name", record.value === "PTR" ? "192.0.2.1" : "example.com"],
+      http: ["URL", "https://example.com/"],
+    }[kind.value]!;
+    $("check-host-label").textContent = label;
+    host.placeholder = example;
+    document.querySelectorAll<HTMLElement>("#check-add .dns-only").forEach((e) => (e.hidden = kind.value !== "dns"));
+  };
+  const say = (text: string) => {
+    error.textContent = text;
+    error.hidden = !text;
+  };
+  kind.onchange = record.onchange = setKind;
+  setKind();
+  host.oninput = () => say("");
+  $("check-add").onsubmit = (e) => {
+    e.preventDefault();
+    try {
+      const target = makeTarget(kind.value, host.value, record.value, server.value);
+      if (state.checkTargets.includes(target)) throw "Already in the list.";
+      setTargets([...state.checkTargets, target]);
+      host.value = "";
+      say("");
+    } catch (err) {
+      say(String(err));
+    }
+    host.focus();
+  };
+  $("checks-table").onclick = (e) => {
+    const t = (e.target as HTMLElement).dataset.remove;
+    if (t == null) return;
+    const i = state.checkTargets.indexOf(t);
+    setTargets(state.checkTargets.filter((x) => x !== t));
+    const rest = document.querySelectorAll<HTMLElement>("#checks-table [data-remove]");
+    (rest[i] ?? rest[i - 1] ?? host).focus();
+  };
+  $("checks-empty").onclick = (e) => {
+    const id = (e.target as HTMLElement).id;
+    if (id === "checks-start") on.click();
+    if (id === "checks-defaults") setTargets(parseTargets(DEFAULT_TARGETS));
+  };
+  $("st-checks").onclick = () => setMode("checks");
+  $<HTMLSelectElement>("checks-history").onchange = (e) => {
+    checksHistoryMs = Number((e.target as HTMLSelectElement).value);
+    renderChecks();
+  };
+  const canvas = $("checks-chart");
+  bindTip(canvas, $("checks-tip"), checksChart);
+  new ResizeObserver(() => renderChecks()).observe(canvas.parentElement!);
+}
+
+/** What is under the mouse on a chart. */
+function bindTip(canvas: HTMLElement, tip: HTMLElement, chart: ChartView) {
+  canvas.onmousemove = (e) => {
+    const h = chart.hitTest(e.offsetX, e.offsetY);
+    if (!h) {
+      tip.hidden = true;
+      return;
+    }
+    tip.innerHTML = h.html;
+    tip.hidden = false;
+    placeTip(tip, e, canvas.clientWidth);
+  };
+  canvas.onmouseleave = () => (tip.hidden = true);
+}
+
 async function exportCsv() {
   const rows = sortTracks(visibleTracks(), state.table);
   await api.saveFile(`wifisight-${stamp()}.csv`, toCsv(rows), "csv");
@@ -568,11 +848,13 @@ async function exportJson() {
     tracks: [...state.tracks.values()].map(trackJson),
     link: state.link,
     linkEvents: state.linkEvents,
+    apEvents: state.apEvents.map(({ info, was: _, ...e }) => ({ ...e, bssid: info.bssid, ssid: info.ssid, apName: info.apName, rssiDbm: info.rssiDbm })),
+    checks: Object.fromEntries(state.checks),
   };
   await api.saveFile(`wifisight-${stamp()}.json`, JSON.stringify(data), "json");
 }
 
-/** The roaming log. */
+/** The roaming log and the AP change log. */
 function bindExports() {
   $("st-roams").onclick = () => {
     renderRoams();
@@ -584,6 +866,24 @@ function bindExports() {
     renderRoams();
   };
   $("roams-csv").onclick = () => api.saveFile(`wifisight-roams-${stamp()}.csv`, eventsCsv(state.linkEvents, apLabel, csvCell), "csv");
+  $("st-changes").onclick = () => {
+    renderChanges();
+    $<HTMLDialogElement>("dlg-changes").showModal();
+  };
+  const watch = $<HTMLInputElement>("changes-watch");
+  watch.value = state.watch;
+  watch.oninput = () => {
+    state.watch = watch.value;
+    save("wifisight.watch", state.watch || null);
+    renderStatus();
+    renderChanges();
+  };
+  $("changes-clear").onclick = () => {
+    state.apEvents = [];
+    renderStatus();
+    renderChanges();
+  };
+  $("changes-csv").onclick = () => api.saveFile(`wifisight-ap-changes-${stamp()}.csv`, changesCsv(shownChanges(), csvCell), "csv");
 }
 
 function bindKeys() {
@@ -596,9 +896,10 @@ function bindKeys() {
       e.preventDefault();
       return $<HTMLInputElement>("filter").select();
     }
-    if ((e.metaKey || e.ctrlKey) && (e.key === "1" || e.key === "2")) {
+    const tab = $("mode-seg").querySelector<HTMLElement>(`button:nth-child(${Number(e.key) || 0})`);
+    if ((e.metaKey || e.ctrlKey) && tab) {
       e.preventDefault();
-      return setMode(e.key === "1" ? "scanner" : "survey");
+      return tab.click();
     }
     if (t.matches("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
     // sortable headers, survey rows: Enter / Space act like a click
@@ -634,14 +935,17 @@ function bindKeys() {
 }
 
 function setMode(mode: typeof state.mode) {
+  if (state.mode === "survey") watcher = newWatcher(); // back from walking: start over from what is heard here
   state.mode = mode;
   document.querySelectorAll<HTMLElement>("#mode-seg button").forEach((x) => setOn(x, x.dataset.mode === mode));
-  document.body.classList.toggle("mode-survey", mode === "survey");
+  document.body.dataset.mode = mode;
   $("main").hidden = mode !== "scanner";
   $("survey").hidden = mode !== "survey";
+  $("checks").hidden = mode !== "checks";
   survey.setActive(mode === "survey");
   renderViewButton();
   if (mode === "scanner") render();
+  if (mode === "checks") renderChecks();
 }
 
 const THEMES = ["", "dark", "light"]; // "" = follow the OS
@@ -686,6 +990,7 @@ function clearSession() {
   state.lastInterface = "";
   state.connLabel = "";
   resetLink();
+  resetChecks();
   state.lastError = "";
   $("st-warn").textContent = "";
   dropScans();
@@ -720,6 +1025,7 @@ async function showProbeStatus() {
   try {
     const i = await api.probeInfo(p);
     if (p !== state.probe) return; // changed while waiting
+    probeOs = i?.os ?? "";
     el.textContent = i?.app === "wifisight-probe" ? `Connected: ${i.app} ${i.version} (${i.os})` : `${p} answered, but it isn't a WiFiSight probe.`;
   } catch (e) {
     if (p !== state.probe) return;
@@ -811,10 +1117,16 @@ async function init() {
     },
     running: () => state.running,
     intervalMs: () => state.intervalMs,
+    checkTargets: () => (api.hasBackend ? state.checkTargets : []),
+    check: (target) => api.netCheck(target, 5, state.probe),
+    holdScans,
     status: (msg) => ($("st-warn").textContent = msg),
   });
   render();
   scanOnce();
+  setInterval(pollChecks, 5000);
+  renderChecks();
+  pollChecks();
   setInterval(pollLink, 1000);
   pollLink();
   // on by default; launch only marks the status bar, never prompts
@@ -825,6 +1137,7 @@ async function init() {
   // refresh "last seen" ages and the time axis between scans
   setInterval(() => {
     if (state.tab === "signal") renderChart();
+    if (state.mode === "checks") renderChecks();
   }, 1000);
 }
 

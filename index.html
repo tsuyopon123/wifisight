@@ -12,6 +12,7 @@
         <div class="seg" id="mode-seg" role="group" aria-label="Mode">
           <button data-mode="scanner" class="on" aria-pressed="true" title="Scanner (⌘1 / Ctrl+1)">Scanner</button>
           <button data-mode="survey" aria-pressed="false" title="Survey (⌘2 / Ctrl+2)">Survey</button>
+          <button data-mode="checks" aria-pressed="false" title="Connectivity checks (⌘3 / Ctrl+3)">Checks</button>
         </div>
         <button id="btn-run" title="Start / pause scanning (Space)">Pause</button>
         <label class="field" title="Scan interval"><span>Interval</span>
@@ -28,10 +29,10 @@
           <button data-band="5" class="on" aria-pressed="true">5</button>
           <button data-band="6" class="on" aria-pressed="true">6</button>
         </div>
-        <input id="filter" type="search" aria-label="Filter (see Help for the syntax)" placeholder="Filter  ch:36, sec:wpa3, band:6 …" title="Free text matches SSID / BSSID / vendor / AP. Keys: ch: band: sec: ssid: vendor: ap: phy: w: rssi:, comparisons like rssi&lt;-75. Space = AND, comma = OR, ! = NOT. Help (?) lists them all." />
+        <input id="filter" class="bss-only" type="search" aria-label="Filter (see Help for the syntax)" placeholder="Filter  ch:36, sec:wpa3, band:6 …" title="Free text matches SSID / BSSID / vendor / AP. Keys: ch: band: sec: ssid: vendor: ap: phy: w: rssi:, comparisons like rssi&lt;-75. Space = AND, comma = OR, ! = NOT. Help (?) lists them all." />
       </div>
       <div class="tb-end">
-        <button id="btn-view" class="pulldown" aria-haspopup="menu" title="Hidden SSIDs, current networks only, charts">View</button>
+        <button id="btn-view" class="pulldown bss-only" aria-haspopup="menu" title="Hidden SSIDs, current networks only, charts">View</button>
         <button id="btn-menu" class="pulldown scanner-only" aria-haspopup="menu">Export</button>
         <button id="btn-settings" class="icon-label" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -116,6 +117,7 @@
               <span id="sv-eta" class="sv-eta" title="Scans / point × the scan interval in the toolbar"></span>
             </span>
           </label>
+          <label class="check" title="After the scans of a point, scanning stops for a few seconds to measure latency and loss: 5 pings per ping target, but one query per DNS or HTTP target, so its loss is 0% or 100%. The targets are in the Checks tab."><input type="checkbox" id="sv-checks" /> Also measure latency and loss</label>
           <label class="check"><input type="checkbox" id="sv-beep" /> Beep when a point is done</label>
         </section>
         <section class="sv-sec">
@@ -127,8 +129,11 @@
               <option value="cci">Co-channel APs (≥ −82 dBm)</option>
               <option value="snr">SNR (where noise is reported)</option>
               <option value="channel">Strongest channel</option>
+              <option value="latency">Latency</option>
+              <option value="loss">Packet loss</option>
             </select>
           </label>
+          <label class="sv-row" id="sv-target-row" hidden><span>Target</span><select id="sv-target"></select></label>
           <label class="sv-row"><span>SSID</span><select id="sv-ssid"></select></label>
           <div class="sv-row"><span>Band</span>
             <div class="seg" id="sv-band" role="group" aria-label="Band">
@@ -171,9 +176,55 @@
       </aside>
     </main>
 
+    <main id="checks" hidden>
+      <section id="checks-main">
+        <table class="mini" id="checks-table">
+          <thead><tr><th>Target</th><th class="num">Now</th><th class="num">Median, 60 s</th><th class="num">Loss, 60 s</th><th>Result</th><th aria-label="Remove"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="checks-scan" class="hint" hidden>* Scans add delay and loss: pause or use a longer interval.</p>
+        <div class="tabs">
+          <h4>Latency, ms</h4>
+          <div class="spacer"></div>
+          <label class="field small">History
+            <select id="checks-history">
+              <option value="60000">1 min</option>
+              <option value="300000" selected>5 min</option>
+              <option value="900000">15 min</option>
+              <option value="3600000">60 min</option>
+            </select>
+          </label>
+        </div>
+        <div class="canvas-wrap"><canvas id="checks-chart" role="img" aria-label="Latency of each target over time"></canvas><div class="tooltip" id="checks-tip" hidden></div></div>
+        <div id="checks-empty" class="empty" hidden></div>
+      </section>
+      <aside id="checks-side">
+        <label class="check"><input type="checkbox" id="chk-checks" /> Check every 5 s</label>
+        <form id="check-add" novalidate>
+          <h4>Add a target</h4>
+          <label for="check-kind">Check</label>
+          <select id="check-kind">
+            <option value="ping4">Ping, IPv4</option>
+            <option value="ping6">Ping, IPv6</option>
+            <option value="dns">DNS lookup</option>
+            <option value="http">HTTP request</option>
+          </select>
+          <label for="check-host" id="check-host-label">Host</label>
+          <input type="text" id="check-host" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <label for="check-record" class="dns-only" hidden>Record</label>
+          <select id="check-record" class="dns-only" hidden></select>
+          <label for="check-server" class="dns-only" hidden>Server</label>
+          <input type="text" id="check-server" class="dns-only" placeholder="OS default" autocomplete="off" autocapitalize="off" spellcheck="false" hidden />
+          <p id="check-error" role="alert" hidden></p>
+          <p id="check-full" class="hint" hidden>10 targets at most.</p>
+          <button id="check-submit" class="primary">Add</button>
+        </form>
+      </aside>
+    </main>
+
     <footer class="statusbar">
       <span><span id="st-platform"></span><button type="button" id="st-update" class="st-link" title="Open Settings to update" hidden></button></span>
-      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button></span>
+      <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button><button type="button" id="st-changes" class="st-link" title="AP change log" hidden></button><button type="button" id="st-checks" class="st-link" title="Open Checks" hidden></button></span>
       <span id="st-count"></span>
       <span id="st-warn" class="warn"></span>
     </footer>
@@ -225,7 +276,7 @@
         <h3>Everywhere</h3>
         <dl>
           <dt><kbd>Space</kbd></dt><dd>Start / pause scanning</dd>
-          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd></dt><dd>Scanner / Survey (Ctrl on Windows / Linux)</dd>
+          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd></dt><dd>Scanner / Survey / Checks (Ctrl on Windows / Linux)</dd>
           <dt><kbd>⌘F</kbd></dt><dd>Go to the filter field (Ctrl on Windows / Linux)</dd>
           <dt><kbd>?</kbd></dt><dd>This help</dd>
         </dl>
@@ -278,6 +329,27 @@
         <div class="dlg-actions">
           <button type="button" id="roams-clear">Clear</button>
           <button type="button" id="roams-csv">Export CSV</button>
+          <button value="close" class="primary">Done</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="dlg-changes" aria-labelledby="dlg-changes-title">
+      <form method="dialog">
+        <h2 id="dlg-changes-title">AP change log</h2>
+        <p title="Keep the computer or probe in one place. The log starts over after a pause or a survey, and APs heard in the first minutes count as already there. A lost AP can take up to 6 min to show in Realtime, 20 min at the 30 s interval.">Logs APs at −75 dBm or stronger; changes take 1–2 min to show, lost APs longer.</p>
+        <p id="changes-note" class="changes-note" role="status"></p>
+        <label class="field changes-watch">Watch
+          <input type="text" id="changes-watch" placeholder="All APs, or a filter like ssid:techconf" spellcheck="false" title="Same syntax as the main filter. Your own SSID also shows unknown BSSIDs that start using it." />
+        </label>
+        <div class="roams-wrap">
+          <table class="mini" id="changes-table">
+            <thead><tr><th>Time</th><th>Event</th><th>AP</th><th>SSID</th><th>BSSID</th><th class="num">RSSI (dBm)</th><th>Change</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="dlg-actions">
+          <button type="button" id="changes-clear">Clear</button>
+          <button type="button" id="changes-csv">Export CSV</button>
           <button value="close" class="primary">Done</button>
         </div>
       </form>

@@ -151,6 +151,7 @@ body {
 /* what people copy out of the app; the same list as SELECTABLE in main.ts, plus text fields */
 #details,
 #roams-table td,
+#changes-table td,
 .err-raw,
 #probe-status,
 input,
@@ -170,14 +171,16 @@ body {
   grid-row: 2;
 }
 #main,
-#survey {
+#survey,
+#checks {
   grid-row: 3;
 }
 .statusbar {
   grid-row: 4;
 }
-/* Scanner-only controls (session filters, charts, CSV / JSON export) step aside in Survey */
-body.mode-survey .scanner-only {
+/* Scanner-only controls (session filters, charts, CSV / JSON export) step aside in Survey and Checks */
+body:is([data-mode="survey"], [data-mode="checks"]) .scanner-only,
+body[data-mode="checks"] .bss-only {
   display: none !important;
 }
 
@@ -307,7 +310,7 @@ input[type="range"] {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 /* paused in Scanner: starting again is the thing to do. In Survey the map is. */
-body:not(.mode-survey) #btn-run.paused {
+body[data-mode="scanner"] #btn-run.paused {
   background: var(--accent-fill);
   color: var(--accent-fg);
 }
@@ -857,10 +860,113 @@ table.mini th.num {
 .statusbar .st-link:hover {
   text-decoration: underline;
 }
+#checks-table .warn,
 .statusbar .warn {
   color: var(--warn);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ── checks ── */
+#checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 27vw, 340px);
+  min-height: 0;
+}
+#checks-main {
+  position: relative;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 8px;
+}
+#checks-main.off > :is(.tabs, .canvas-wrap, #checks-scan) {
+  display: none;
+}
+#checks-empty {
+  position: static;
+  flex: 1;
+}
+#checks-main .canvas-wrap {
+  flex: 1 0 auto;
+  min-height: 160px;
+}
+#checks-chart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#checks-table {
+  font-size: 13px;
+}
+#checks-table th,
+#checks-table td {
+  position: static;
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+#checks-table td:nth-child(5) {
+  width: 50%;
+  min-width: 120px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#checks-table td:first-child {
+  max-width: clamp(200px, 26vw, 420px);
+}
+#checks-table button {
+  padding: 0 7px;
+  line-height: 1.4;
+}
+#checks-table .swatch {
+  margin-right: 7px;
+  cursor: default;
+}
+#checks #checks-scan {
+  margin: 8px 12px;
+}
+#checks-main .tabs {
+  margin-top: 8px;
+}
+#checks-main h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+#checks-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 14px;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+}
+#checks-side .hint {
+  margin: 0;
+}
+#check-add {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+  margin: 8px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#check-add :is(h4, p) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#check-add button {
+  grid-column: 2;
+  justify-self: start;
+}
+#check-error {
+  color: var(--warn);
 }
 
 /* ── survey ── */
@@ -1344,7 +1450,8 @@ dialog p {
   max-width: 500px;
   width: 100%;
 }
-#dlg-roams {
+#dlg-roams,
+#dlg-changes {
   max-width: 820px;
   width: 100%;
 }
@@ -1353,11 +1460,24 @@ dialog p {
   overflow: auto;
   margin-bottom: 16px;
 }
-#roams-table th {
+.roams-wrap th {
+  cursor: default;
   background: var(--bg-2);
 }
-#roams-table td {
+.roams-wrap td {
   white-space: nowrap;
+}
+.changes-watch {
+  margin-bottom: 10px;
+}
+.changes-watch input {
+  flex: 1;
+}
+.changes-note {
+  color: var(--warn);
+}
+.changes-note:empty {
+  display: none;
 }
 .settings {
   display: grid;
@@ -1378,6 +1498,7 @@ dialog p {
 .settings .check {
   margin-top: 6px;
 }
+#checks .hint,
 .settings .hint {
   margin: 4px 0 0;
   font-size: 12px;

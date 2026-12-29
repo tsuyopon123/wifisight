@@ -2,7 +2,7 @@
 // Backend abstraction: Tauri commands when running in the app; the probe's own HTTP API on the page a
 // probe serves at /ui (`npm run build:probe`). In a plain browser (`npm run dev`) scanning reports an error.
 
-import type { Interface, LinkInfo, PlatformInfo, ProbeInfo, Snapshot } from "./types";
+import type { CheckResult, Interface, LinkInfo, PlatformInfo, ProbeInfo, Snapshot } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Served by `wifisight-cli serve` at /ui: the probe is this page's origin. */
@@ -15,8 +15,10 @@ async function probeGet<T>(path: string): Promise<T> {
   let res: Response;
   let body: string;
   try {
-    // like the desktop's 15 s: a half-open connection would otherwise stall scans / link polls for good
-    res = await fetch(path, { signal: AbortSignal.timeout(15000) });
+    // like the desktop (see probe_get): a half-open connection would otherwise stall scans / link polls for good
+    const secs = path.startsWith("/check") ? 45 : path.startsWith("/bss") ? 25 : 15;
+    // the header is for /check, which refuses requests that a page of another origin could send
+    res = await fetch(path, { signal: AbortSignal.timeout(secs * 1000), headers: { "X-WiFiSight": "1" } });
     body = await res.text();
   } catch (e) {
     throw new Error(`probe ${host} unreachable: ${e}`);
@@ -59,8 +61,12 @@ export async function listInterfaces(probe: string | null): Promise<Interface[]>
   throw new Error(DESKTOP_ONLY);
 }
 
-export async function scan(iface: string | null, probe: string | null): Promise<Snapshot> {
-  if (isTauri) return invoke("scan", { iface, probe });
+/**
+ * `wait` for the local scan to finish. Without it the list is what earlier scans found, which is quicker but
+ * needs a short interval: Linux drops what it hasn't heard for 30 s. (A probe always waits.)
+ */
+export async function scan(iface: string | null, probe: string | null, wait: boolean): Promise<Snapshot> {
+  if (isTauri) return invoke("scan", { iface, probe, wait });
   if (isProbePage) {
     const s = await probeGet<Snapshot>("/bss" + ifaceQuery(iface));
     // like the desktop: stamp with this device's clock (a probe without RTC/NTP can be far off)
@@ -73,6 +79,13 @@ export async function linkInfo(iface: string | null, probe: string | null): Prom
   if (isTauri) return invoke("link_info", { iface, probe });
   if (isProbePage) return probeGet("/link" + ifaceQuery(iface));
   return null;
+}
+
+/** Run one connectivity check here or on the probe; rejects if it can't be run at all. */
+export async function netCheck(target: string, count: number, probe: string | null): Promise<CheckResult> {
+  if (isTauri) return invoke("net_check", { target, count, probe });
+  if (isProbePage) return probeGet(`/check?target=${encodeURIComponent(target)}&count=${count}`);
+  throw new Error(DESKTOP_ONLY);
 }
 
 export async function updateOui(): Promise<number> {
