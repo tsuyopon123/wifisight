@@ -550,7 +550,8 @@ try {
     const shown = () => ev(`document.getElementById("tl-span").textContent`);
     const all = await shown();
     await ev(`document.querySelector("#tl-problems tr[data-from]").click()`);
-    check("T4 a click on it zooms in", [(await shown()) !== all, await ev(`document.getElementById("tl-live").textContent`), (await rows()).includes("Upstream")].join(), "true,Zoom out,true");
+    await sleep(100);
+    check("T4 a click on it zooms in", [(await shown()) !== all, await ev(`document.getElementById("tl-live").textContent`), (await rows()).includes("Upstream")].join(), "true,Reset zoom,true");
     await ev(`document.getElementById("tl-live").click()`);
     const box = await ev(`(({ left, top, width, height }) => ({ left, top, width, height }))(document.getElementById("tl-chart").getBoundingClientRect())`);
     const y = box.top + box.height / 2;
@@ -559,11 +560,41 @@ try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.left + 300, y, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.left + 500, y, button: "left", buttons: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.left + 500, y, button: "left", buttons: 0, clickCount: 1 });
+    await sleep(100);
     check("T6 a drag zooms in", await ev(`document.getElementById("tl-live").hidden + " " + document.getElementById("tl-box").hidden`), "false true");
+    const wheel = (deltaX, deltaY) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.left + 400, y, deltaX, deltaY }).then(() => sleep(100));
+    await ev(`document.getElementById("tl-live").click()`);
+    const full = await shown();
+    await wheel(0, -500);
+    const near = await shown();
+    await wheel(-200, 0);
+    check("T6b the wheel zooms in, and sideways it moves", [near !== full, (await shown()) !== near, (await shown()) !== full].join(), "true,true,true");
+    await ev(`document.getElementById("tl-prev").click()`);
+    await sleep(100);
+    check("T6c ‹ moves the zoom past the start of the range, and keeps it", await ev(`document.getElementById("tl-live").textContent`), "Reset zoom");
+    await wheel(0, 3000);
+    check("T6d zoomed out all the way: that range", await ev(`document.getElementById("tl-live").textContent + " " + document.getElementById("tl-out").disabled`), "Now true");
+    await ev(`document.getElementById("tl-in").click()`);
+    await sleep(100);
+    check("T6e the + button", await ev(`document.getElementById("tl-out").disabled`), false);
+    const frame = () => ev(`(({ left, right, top }) => ({ left, right, y: top + 16 }))(document.getElementById("tl-window").getBoundingClientRect())`);
+    const pull = async (x0, x1, y) => {
+      for (const [type, x, buttons] of [["mouseMoved", x0, 0], ["mousePressed", x0, 1], ["mouseMoved", x1, 1], ["mouseReleased", x1, 0]])
+        await send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" && !buttons ? "none" : "left", buttons, clickCount: 1 });
+      await sleep(100);
+    };
+    const f0 = await frame();
+    await pull((f0.left + f0.right) / 2, (f0.left + f0.right) / 2 + 60, f0.y);
+    const f1 = await frame();
+    check("T6f the frame in the strip moves", [f1.left - f0.left, f1.right - f0.right].map(Math.round).join(), "60,60");
+    await pull(f1.right - 2, f1.right - 102, f1.y);
+    const f2 = await frame();
+    check("T6g its end resizes it", [f2.left - f1.left, f2.right - f1.right].map((v) => Math.abs(v) < 4 ? 0 : Math.round(v / 10) * 10).join(), "0,-100");
     await ev(`document.getElementById("tl-csv").click()`);
     await waitFor("window.__mock.saved");
     const csv = await ev("window.__mock.saved");
     check("T7 CSV of what is shown", [csv.startsWith("time,kind,"), csv.includes("ping4 gateway,ok,3")].join(), "true,true");
+    for (let i = 0; i < 2; i++) await ev(`document.getElementById("tl-live").click()`).then(() => sleep(100)); // Reset zoom, Now
     const reads = await ev("window.__mock.reads");
     await ev(`document.getElementById("tl-prev").click()`);
     await waitFor(`window.__mock.reads > ${reads}`);

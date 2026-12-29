@@ -23,6 +23,7 @@ const PAD = { l: 44, r: 14, t: 6, b: 22 };
 const [MS_LO, MS_HI] = [0.2, 5000]; // as in the Checks tab
 const [DBM_LO, DBM_HI] = [-95, -30];
 const LOSS_ROW = 7;
+const MIN_MS = 60000; // the closest zoom
 
 let host: Host;
 let active = false;
@@ -130,9 +131,11 @@ export function render() {
   const date = day(s.from) !== today || day(s.to) !== today;
   $("tl-span").textContent = `${date ? day(s.from) + " " : ""}${clock(s.from, false)} – ${date && day(s.from) !== day(s.to) ? day(s.to) + " " : ""}${clock(s.to, false)}`;
   $("tl-live").hidden = end === null && !zoom;
-  $("tl-live").textContent = zoom ? "Zoom out" : "Now";
-  $<HTMLButtonElement>("tl-next").disabled = end === null;
-  $<HTMLButtonElement>("tl-prev").disabled = (end ?? Date.now()) - range < Date.now() - KEEP_MS;
+  $("tl-live").textContent = zoom ? "Reset zoom" : "Now";
+  $<HTMLButtonElement>("tl-next").disabled = end === null && (!zoom || zoom.to > Date.now() - 1000);
+  $<HTMLButtonElement>("tl-in").disabled = s.to - s.from <= MIN_MS;
+  $<HTMLButtonElement>("tl-out").disabled = !zoom;
+  $<HTMLButtonElement>("tl-prev").disabled = s.from < Date.now() - KEEP_MS;
   $("tl-error").textContent = diskError;
   $("tl-off").hidden = host.checksOn() || !api.hasBackend;
   const some = data.length && data[data.length - 1].t >= s.from;
@@ -142,6 +145,7 @@ export function render() {
   const names = targetsIn(data);
   setHtml($("tl-legend"), names.map((t, i) => `<span><i style="background:${colorOf(t, i)}"></i>${esc(targetLabel(t))}</span>`).join(""));
   draw(s.from, s.to, names);
+  drawOverview(s);
 
   const row = (p: Problem) => {
     const now = end === null && Date.now() - p.to < 20000;
@@ -307,6 +311,53 @@ function draw(from: number, to: number, names: string[]) {
   c.restore();
 }
 
+/** The strip below the chart: signal, roams and problems of the whole range, and a frame around what the chart shows. */
+function drawOverview(shown: { from: number; to: number }) {
+  const canvas = $<HTMLCanvasElement>("tl-over");
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = Math.round(w * dpr); // clears it too
+  canvas.height = Math.round(h * dpr);
+  const c = canvas.getContext("2d")!;
+  c.scale(dpr, dpr);
+  const from = (end ?? Date.now()) - range;
+  const iw = w - PAD.l - PAD.r;
+  const xOf = (t: number) => PAD.l + ((t - from) / range) * iw;
+  c.fillStyle = cssVar("--bg-2");
+  c.fillRect(PAD.l, 0, iw, h);
+  c.fillStyle = cssVar("--warn");
+  c.globalAlpha = 0.55;
+  for (const p of found) {
+    const x = Math.max(PAD.l, xOf(p.from));
+    c.fillRect(x, 0, Math.max(2, xOf(p.to) - x), h);
+  }
+  c.globalAlpha = 1;
+  c.fillStyle = cssVar("--accent");
+  const low: number[] = []; // the weakest signal of each pixel
+  for (const r of data.slice(indexAt(data, from))) {
+    if (r.k === "roam") c.fillRect(xOf(r.t) - 0.75, 0, 1.5, h);
+    if (r.k !== "link" || r.rssi == null) continue;
+    const i = Math.floor(xOf(r.t));
+    low[i] = Math.min(low[i] ?? 0, r.rssi);
+  }
+  c.strokeStyle = cssVar("--fg-2");
+  c.beginPath();
+  let prev = -Infinity;
+  low.forEach((v, x) => {
+    const y = 3 + ((DBM_HI - Math.min(DBM_HI, Math.max(DBM_LO, v))) / (DBM_HI - DBM_LO)) * (h - 6);
+    // at 15 min a pixel is shorter than a reading's interval
+    if (x - prev <= Math.max(1, Math.ceil((GAP_MS * iw) / range))) c.lineTo(x, y);
+    else c.moveTo(x, y);
+    prev = x;
+  });
+  c.stroke();
+  const frame = $("tl-window");
+  frame.style.left = `${xOf(shown.from)}px`;
+  frame.style.width = `${Math.max(6, xOf(shown.to) - xOf(shown.from))}px`;
+  frame.classList.toggle("all", !zoom);
+}
+
 /** What was measured around `t`. */
 function tipHtml(t: number, perPx: number): string {
   const reach = Math.max(7500, perPx * 2);
@@ -325,11 +376,45 @@ function tipHtml(t: number, perPx: number): string {
   return out.length > 1 ? out.join("<br>") : "";
 }
 
+let frame = 0;
+
+/** Shows this part of the range: a minute at least, moved back inside if it sticks out. The whole range = no zoom. */
 function setZoom(from: number, to: number) {
-  const s = { from: (end ?? Date.now()) - range, to: end ?? Date.now() };
-  const min = Math.max(0, 60000 - (to - from)) / 2; // a minute at least
-  zoom = { from: Math.max(s.from, from - min), to: Math.min(s.to, to + min) };
-  render();
+  const max = end ?? Date.now();
+  const size = Math.max(MIN_MS, to - from);
+  const at = Math.max(max - range, Math.min(max - size, (from + to - size) / 2));
+  zoom = size < range ? { from: at, to: at + size } : null;
+  frame ||= requestAnimationFrame(() => {
+    frame = 0;
+    render();
+  });
+}
+
+/** Zooms by `k` (> 1 = in), keeping the time `t` where it is. */
+function zoomBy(k: number, t?: number) {
+  const s = span();
+  t ??= (s.from + s.to) / 2;
+  const size = Math.max(MIN_MS, (s.to - s.from) / k);
+  const from = t - ((t - s.from) / (s.to - s.from)) * size;
+  setZoom(from, from + size);
+}
+
+/** ‹ and ›: by the range, or when zoomed by half of what is shown, on into the ranges before and after. */
+function step(dir: 1 | -1) {
+  const max = end ?? Date.now();
+  if (!zoom) return go(max + dir * range);
+  const by = (dir * (zoom.to - zoom.from)) / 2;
+  const next = { from: zoom.from + by, to: zoom.to + by };
+  if (next.from >= max - range && (next.to <= max || end === null)) return setZoom(next.from, next.to);
+  go((next.from + next.to + range) / 2);
+  setZoom(next.from, next.to);
+}
+
+/** Reads the range that ends at `to` (null = now). */
+function go(to: number | null) {
+  end = to != null && to < Date.now() ? to : null;
+  zoom = null;
+  reload();
 }
 
 function bindChart() {
@@ -374,8 +459,57 @@ function bindChart() {
     drag = null;
     box.hidden = true;
   };
+  canvas.ondblclick = () => {
+    zoom = null;
+    render();
+  };
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    if (drag) return;
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    const s = span();
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const by = ((e.deltaX * unit) / (canvas.clientWidth - PAD.l - PAD.r)) * (s.to - s.from);
+      if (zoom) setZoom(s.from + by, s.to + by);
+    } else zoomBy(Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.002)), at(e.offsetX)); // a trackpad pinch arrives as ctrl+wheel
+  };
   canvas.onpointerleave = () => (tip.hidden = cursor.hidden = true);
   new ResizeObserver(render).observe(canvas.parentElement!);
+}
+
+function bindOverview() {
+  const canvas = $<HTMLCanvasElement>("tl-over");
+  const width = () => canvas.clientWidth - PAD.l - PAD.r;
+  const first = () => (end ?? Date.now()) - range;
+  const at = (x: number) => first() + Math.min(1, Math.max(0, (x - PAD.l) / width())) * range;
+  /** What a drag from `x` does: move an end of the frame, move the frame, or draw a new one. */
+  const part = (x: number) => {
+    const s = span();
+    const [a, b] = [s.from, s.to].map((t) => PAD.l + ((t - first()) / range) * width());
+    if (Math.abs(x - a) <= 7 && x <= (a + b) / 2) return "from";
+    if (Math.abs(x - b) <= 7) return "to";
+    return zoom && x > a && x < b ? "move" : "new";
+  };
+  let drag: { part: ReturnType<typeof part>; x: number; t: number; from: number; to: number } | null = null;
+  canvas.onpointerdown = (e) => {
+    if (e.button) return;
+    canvas.setPointerCapture(e.pointerId);
+    drag = { part: part(e.offsetX), x: e.offsetX, t: at(e.offsetX), ...span() };
+  };
+  canvas.onpointermove = (e) => {
+    if (!drag) {
+      canvas.style.cursor = { from: "ew-resize", to: "ew-resize", move: "grab", new: "crosshair" }[part(e.offsetX)];
+      return;
+    }
+    const t = at(e.offsetX);
+    if (drag.part === "move") {
+      const by = ((e.offsetX - drag.x) / width()) * range;
+      setZoom(drag.from + by, drag.to + by);
+    } else if (drag.part === "from") setZoom(Math.min(t, drag.to - MIN_MS), drag.to);
+    else if (drag.part === "to") setZoom(drag.from, Math.max(t, drag.from + MIN_MS));
+    else if (Math.abs(e.offsetX - drag.x) >= 5) setZoom(Math.min(t, drag.t), Math.max(t, drag.t));
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => (drag = null);
 }
 
 export function init(h: Host, stamp: () => string) {
@@ -384,18 +518,15 @@ export function init(h: Host, stamp: () => string) {
   const saved = load("wifisight.timelineRange");
   if ([...sel.options].some((o) => o.value === saved)) sel.value = saved!;
   range = Number(sel.value);
-  const go = (to: number | null) => {
-    end = to != null && to < Date.now() ? to : null;
-    zoom = null;
-    reload();
-  };
   sel.onchange = () => {
     range = Number(sel.value);
     save("wifisight.timelineRange", sel.value);
     go(end);
   };
-  $("tl-prev").onclick = () => go((end ?? Date.now()) - range);
-  $("tl-next").onclick = () => go((end ?? Date.now()) + range);
+  $("tl-prev").onclick = () => step(-1);
+  $("tl-next").onclick = () => step(1);
+  $("tl-in").onclick = () => zoomBy(2);
+  $("tl-out").onclick = () => zoomBy(0.5);
   $("tl-live").onclick = () => {
     if (!zoom) return go(null);
     zoom = null;
@@ -424,6 +555,7 @@ export function init(h: Host, stamp: () => string) {
     go(null);
   };
   bindChart();
+  bindOverview();
   window.setInterval(() => {
     flush();
     if (!active) return;

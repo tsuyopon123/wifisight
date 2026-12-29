@@ -1698,7 +1698,7 @@ button.icon-label svg {
 /* ── timeline ── */
 #timeline {
   display: grid;
-  grid-template-rows: auto auto minmax(220px, 1fr) auto;
+  grid-template-rows: auto auto minmax(220px, 1fr) auto auto;
   min-height: 0;
   overflow: auto;
 }
@@ -1757,6 +1757,48 @@ button.icon-label svg {
 }
 #tl-empty {
   pointer-events: none;
+}
+.tl-overview {
+  position: relative;
+  height: 32px;
+  margin: 2px 0 8px;
+}
+#tl-over {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#tl-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--sel);
+  pointer-events: none;
+}
+#tl-window i {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+#tl-window i:last-child {
+  left: auto;
+  right: 2px;
+}
+#tl-window.all {
+  background: none;
+  border-color: var(--line-2);
+}
+#tl-window.all i {
+  background: var(--fg-3);
 }
 .tl-list {
   max-height: 32vh;

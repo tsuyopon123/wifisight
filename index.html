@@ -235,6 +235,8 @@
         </label>
         <button id="tl-prev" title="Earlier (kept for 7 days)" aria-label="Earlier">‹</button>
         <button id="tl-next" title="Later" aria-label="Later">›</button>
+        <button id="tl-out" title="Zoom out (or scroll on the chart)" aria-label="Zoom out">−</button>
+        <button id="tl-in" title="Zoom in (or scroll, or drag over a part)" aria-label="Zoom in">+</button>
         <span id="tl-span"></span>
         <button id="tl-live" hidden>Now</button>
         <span id="tl-off" hidden>Checks are off. <button id="tl-start">Start checking</button></span>
@@ -250,6 +252,10 @@
         <div id="tl-cursor" hidden></div>
         <div class="tooltip" id="tl-tip" hidden></div>
         <div id="tl-empty" class="empty" hidden><p></p></div>
+      </div>
+      <div class="tl-overview" title="The whole range: drag the frame to move, its ends to resize">
+        <canvas id="tl-over" role="img" aria-label="Signal, roams and problems of the whole range"></canvas>
+        <div id="tl-window"><i></i><i></i></div>
       </div>
       <section class="tl-list">
         <table class="mini" id="tl-problems">
