@@ -6,15 +6,15 @@ import { launch, sleep } from "./harness.mjs";
 const BSSID = "aa:bb:cc:dd:ee:01";
 
 const MOCK = `(() => {
-  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, over: {}, skew: 0, stale: false,
+  const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, load: null, connected: false, over: {}, skew: 0, stale: false,
     link: { bssid: "${BSSID}", ssid: "event-net", rssiDbm: -70, txMbps: 866.7, rxMbps: null, mcs: 11, nss: 2 } });
   const bss = (rssi) => ({ bssid: "${BSSID}", ssid: "event-net", hidden: false, vendor: null, locallyAdministered: false, apName: "hall-1", model: null,
     band: "5", freqMhz: 5180, channel: 36, centerChannel: 36, centerFreqMhz: 5180, widthMhz: 20, freqLowMhz: 5170, freqHighMhz: 5190,
     rssiDbm: rssi, noiseDbm: null, snrDb: null, phyModes: ["a", "n", "ac"], generation: "Wi-Fi 5 (802.11ac)", maxRateMbps: 433.3, spatialStreams: 1,
     basicRates: [], supportedRates: [], security: { label: "WPA2-Personal", akms: ["PSK"], pairwise: ["CCMP"], group: "CCMP", groupMgmt: null, pmf: "disabled", wpa1: false, rsn: true },
-    beaconIntervalTu: 100, capability: null, country: "JP", bssLoad: null, bssColor: null, txPowerDbm: null,
+    beaconIntervalTu: 100, capability: null, country: "JP", bssLoad: m.load == null ? null : { stationCount: 1, channelUtilizationPct: m.load, availableAdmissionCapacity: 0 }, bssColor: null, txPowerDbm: null,
     features: { rrm11k: false, ft11r: false, bssTransition11v: false, wmm: true, wps: false, passpoint: false, interworking: false, oweTransition: false, mbo: false, multipleBssid: false, multiLink: false, twtRequired: false },
-    roamingConsortium: [], vendorIes: [], ies: [], ageMs: null, connected: false });
+    roamingConsortium: [], vendorIes: [], ies: [], ageMs: null, connected: m.connected });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 0,
@@ -84,7 +84,7 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
+  const { identifier: mockId } = await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
   await send("Page.navigate", { url: base });
   await waitFor("window.__mock && window.__mock.scans > 0", 15000);
   const openPlan = async () => {
@@ -453,6 +453,26 @@ try {
     await sleep(50);
     check("S1 header focused after sorting", await ev(`document.activeElement.matches("#bss-table th")`), true);
     check("S2 rescan keeps the list scrolled", await ev(`(({ scrollTop, scrollLeft }) => [scrollTop, scrollLeft])(document.getElementById("table-wrap"))`).then(JSON.stringify), "[400,300]");
+    // the details pane isn't redrawn while text in it is selected: a click elsewhere has to end that
+    await ev(`document.querySelector("#bss-table tbody tr[data-bssid]").click()`);
+    await ev(`getSelection().selectAllChildren(document.querySelector("#details .sub"))`);
+    await click(await ev(`(() => { const r = document.getElementById("st-count").getBoundingClientRect(); return { x: r.left + 5, y: r.top + r.height / 2 }; })()`));
+    check("S3 a click outside the details clears the selection in it", await ev(`getSelection().isCollapsed`), true);
+  }
+
+  // ───────── Utilization tab ─────────
+  {
+    // the channel in words, and a click on it selects the AP that reported it
+    await ev(`(() => { const m = window.__mock; m.extra = 0; m.load = 84; m.connected = true; m.rssi.en0 = m.rssi.en1 = -50; document.querySelector('#tabs [data-tab="load"]').click(); })()`);
+    await waitFor(`document.querySelector('.ld-row[data-level="congested"]')`);
+    check("U1 a busy channel is named", await ev(`document.querySelector(".ld-row .ld-word").textContent + " " + document.querySelector(".ld-row .ld-pct").textContent`), "Congested 84%");
+    check("U2 the connected channel comes first", await ev(`document.querySelector(".ld-yours b").textContent`), "Congested");
+    await ev(`document.querySelector(".ld-row").click()`);
+    check("U3 a click selects the reporting AP", await ev(`document.querySelector("#bss-table tr.sel")?.dataset.bssid`), BSSID);
+    await ev(`window.__mock.load = null`);
+    await waitFor(`document.querySelector(".ld-nodata")`);
+    check("U4 no report: the BSS count, not a verdict", await ev(`document.querySelector(".ld-yours").textContent.trim() + "|" + document.querySelectorAll(".ld-yours [data-level]").length`), "Your channel No data 5 GHz ch 36 · 1 BSS on this channel|0");
+    await ev(`window.__mock.connected = false`);
   }
 
   // ───────── scanner: AP change log ─────────
@@ -521,6 +541,42 @@ try {
     await click(await planPoint(0.7, 0.3));
     await waitFor(`JSON.parse(window.__mock.autosave).points.filter((p) => p.scans > 0).length > 1`, 15000);
     check("W2 Instant after the checks doesn't take the list from before them", await ev(`JSON.parse(window.__mock.autosave).points.map((p) => p.rssi["${BSSID}"])`).then(JSON.stringify), "[-50,-80]");
+  }
+
+  // ───────── without Tauri (the page a probe serves): menus are HTML ─────────
+  {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: mockId });
+    await send("Page.navigate", { url: base });
+    await waitFor(`!window.__mock && document.getElementById("st-platform")?.textContent.startsWith("browser")`);
+    const at = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const menu = () => ev(`[...document.querySelectorAll(".menu-pop button")].map((b) => (b.ariaChecked === "true" ? "✓" : "") + b.textContent).join("|")`);
+    const view = await at("#btn-view");
+    await click(view);
+    check("M1 View menu", await menu(), "✓Hidden SSIDs|Only Current Networks|✓Charts");
+    await click(await at(".menu-pop button:last-child"));
+    check("M2 picking an item closes the menu and acts", [await menu(), await ev(`document.getElementById("bottom").hidden`)].join(), ",true");
+    await click(view);
+    check("M3 the check mark follows", await menu(), "✓Hidden SSIDs|Only Current Networks|Charts");
+    await click(view);
+    check("M4 a second click on the button closes it", await menu(), "");
+    await click(view);
+    await click({ x: 400, y: 400 });
+    check("M5 a click elsewhere closes it", await menu(), "");
+    await click(await at("#btn-menu"));
+    await click(await at(".menu-pop button:last-child"));
+    check("M6 Clear Session asks first, with Cancel focused", await ev(`document.getElementById("dlg-clear").open && document.activeElement.value`), "cancel");
+    await click(await at("#dlg-clear .danger-solid"));
+    await sleep(100);
+    check("M6b a later Esc can't repeat the Clear", await ev(`(({ open, returnValue }) => [open, returnValue].join())(document.getElementById("dlg-clear"))`), "false,");
+    const dragged = (button) =>
+      ev(`(() => {
+        const rz = document.querySelector("#bss-table th .rz"), th = rz.parentElement;
+        const at = (type, target, x) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: ${button}, clientX: x }));
+        at("mousedown", rz, 100), at("mousemove", window, 160), at("mouseup", window, 160);
+        return !!th.style.width;
+      })()`);
+    check("M7 the right button doesn't resize a column", await dragged(2), false);
+    check("M8 the left button does", await dragged(0), true);
   }
 } catch (e) {
   failed++;

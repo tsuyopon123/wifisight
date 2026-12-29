@@ -18,8 +18,9 @@ import {
   type Sample,
 } from "./heatmap";
 import { checkError, fmtMs, summarize, targetLabel } from "./checks";
+import { columnItems, popupMenu } from "./menu";
 import type { Band, BssInfo, CheckResult, Snapshot } from "./types";
-import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, openColumnPicker, placeTip, save, setHtml, setOn, signalColor, ssidLabel } from "./util";
+import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, placeTip, save, setHtml, setOn, signalColor, ssidLabel } from "./util";
 
 interface SurveyPoint {
   id: string;
@@ -1547,34 +1548,28 @@ function bindSidebar() {
 }
 
 function bindApList() {
-  // AP list: click header = sort, Columns ▾ / right-click header = show/hide columns
+  // AP list: click header = sort, Columns / right-click header = show/hide columns
   try {
     const saved = JSON.parse(load(AP_VIEW_KEY) ?? "null");
     if (saved?.sort) apView = saved;
   } catch {
     /* default view */
   }
-  const colPop = $("sv-col-pop");
-  const openCols = (x: number, y: number) => openColumnPicker(colPop, AP_COLS.slice(1), apView.hidden, x, y);
-  $("sv-ap-cols").onclick = (e) => {
-    e.stopPropagation();
-    const r = (e.target as HTMLElement).getBoundingClientRect();
-    openCols(r.left, r.bottom + 4);
-  };
+  const openCols = (at: HTMLElement | MouseEvent) =>
+    popupMenu(
+      columnItems(AP_COLS.slice(1), apView.hidden, (k) => {
+        apView.hidden = apView.hidden.includes(k) ? apView.hidden.filter((x) => x !== k) : [...apView.hidden, k];
+        saveApView();
+        renderSide();
+      }),
+      at,
+    );
+  $("sv-ap-cols").onclick = () => openCols($("sv-ap-cols"));
   $("sv-aps").oncontextmenu = (e) => {
     if (!(e.target as HTMLElement).closest("th")) return;
     e.preventDefault();
-    e.stopPropagation();
-    openCols(e.clientX, e.clientY);
+    openCols(e);
   };
-  colPop.onclick = (e) => e.stopPropagation();
-  colPop.onchange = (e) => {
-    const k = (e.target as HTMLInputElement).dataset.col!;
-    apView.hidden = apView.hidden.includes(k) ? apView.hidden.filter((x) => x !== k) : [...apView.hidden, k];
-    saveApView();
-    renderSide();
-  };
-  document.addEventListener("click", () => (colPop.hidden = true));
 
   $("sv-aps").onclick = (e) => {
     const t = e.target as HTMLElement;
