@@ -1,5 +1,7 @@
 // Backend error strings → what happened and what to do about it.
 
+import type { Snapshot } from "./types";
+
 export type Act = "settings" | "location" | undefined;
 
 export interface Explained {
@@ -15,6 +17,13 @@ export const actions = (act: Act, attr: string) =>
     : act === "settings"
       ? `<div class="acts"><button ${attr}="settings" class="primary">Check probe / interface…</button></div>`
       : "";
+
+/**
+ * The list is what the OS had cached, not a new scan (warnings: crates/wifi-scan/src/*.rs), or macOS
+ * hides everything (no location access): a BSS that isn't in it may well be there.
+ */
+export const isStale = ({ bss, warnings }: Pick<Snapshot, "bss" | "warnings">) =>
+  warnings.some((w) => /cached results|TRIGGER_SCAN failed|did not complete/i.test(w) || (!bss.length && /hidden by macOS/.test(w)));
 
 /** `probe`: the probe in use ("" = local Wi-Fi); `os`: platform of this app; `probePage`: running as the probe's /ui page. */
 export function explain(err: string, probe: string, os: string, probePage: boolean): Explained {

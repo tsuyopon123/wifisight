@@ -4,6 +4,7 @@
 use crate::{Interface, LinkInfo, ScanError, ScanOptions, ScanOutput};
 use std::collections::HashMap;
 use std::io;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wifi_core::RawBss;
 
@@ -552,30 +553,65 @@ fn parse_rate(d: &[u8]) -> (Option<f64>, Option<u8>, Option<u8>) {
     (rate, mcs, nss)
 }
 
-/// Wait for NEW_SCAN_RESULTS / SCAN_ABORTED for `ifindex` on the scan multicast group.
-fn wait_scan_done(ev: &Sock, ifindex: u32, timeout: Duration) -> bool {
-    let start = Instant::now();
-    let mut buf = vec![0u8; 64 * 1024];
-    ev.set_timeout(Duration::from_millis(500));
-    while start.elapsed() < timeout {
-        let Ok(n) = ev.recv_raw(&mut buf) else {
-            continue;
-        };
-        for (_, _, payload) in messages(&buf[..n]) {
-            // genetlink header: cmd, version, reserved(2)
-            let Some((&cmd, rest)) = payload.split_first() else {
-                continue;
+/// How long a scan may take. Below the 15 s after which clients of a probe give up.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(13);
+/// The kernel drops BSSs it hasn't heard for this long.
+const EXPIRE: Duration = Duration::from_secs(30);
+
+/// Scan events since the first scan of this process. A scan can fail without an error: the driver aborts it, or one
+/// hangs and every trigger returns EBUSY. Then the list only ages until it is empty, as if all APs were gone.
+struct ScanLog {
+    sock: Sock,
+    /// ifindex → when the first scan was requested of which no results have come yet
+    waiting: HashMap<u32, Instant>,
+}
+static SCAN_LOG: Mutex<Option<ScanLog>> = Mutex::new(None);
+
+impl ScanLog {
+    fn subscribe(group: Option<u32>) -> Option<Sock> {
+        let sock = Sock::open().ok()?;
+        sock.join_group(group?).ok()?;
+        Some(sock)
+    }
+
+    /// Take in the events that have come. With a `wait`, until a scan on `ifindex` ends; returns the command that said so.
+    fn read(&mut self, ifindex: u32, wait: Duration) -> Option<u8> {
+        let start = Instant::now();
+        let mut buf = vec![0u8; 64 * 1024];
+        self.sock
+            .set_timeout(wait.clamp(Duration::from_millis(1), Duration::from_millis(500)));
+        loop {
+            let n = match self.sock.recv_raw(&mut buf) {
+                Ok(n) => n,
+                // other programs' scans filled the queue while nobody read it: what it holds is still to come
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOBUFS | libc::EINTR)) => continue,
+                Err(_) if start.elapsed() >= wait => return None,
+                Err(_) => continue,
             };
-            let a = attrs(rest.get(3..).unwrap_or(&[]));
-            let idx = get(&a, NL80211_ATTR_IFINDEX).and_then(u32_of);
-            if (cmd == NL80211_CMD_NEW_SCAN_RESULTS || cmd == NL80211_CMD_SCAN_ABORTED)
-                && idx == Some(ifindex)
-            {
-                return true;
+            let mut ended = None;
+            for (_, _, payload) in messages(&buf[..n]) {
+                // genetlink header: cmd, version, reserved(2)
+                let Some((&cmd, rest)) = payload.split_first() else {
+                    continue;
+                };
+                let a = attrs(rest.get(3..).unwrap_or(&[]));
+                let Some(idx) = get(&a, NL80211_ATTR_IFINDEX).and_then(u32_of) else {
+                    continue;
+                };
+                if cmd == NL80211_CMD_NEW_SCAN_RESULTS {
+                    self.waiting.remove(&idx);
+                }
+                if idx == ifindex
+                    && (cmd == NL80211_CMD_NEW_SCAN_RESULTS || cmd == NL80211_CMD_SCAN_ABORTED)
+                {
+                    ended = Some(cmd);
+                }
+            }
+            if !wait.is_zero() && (ended.is_some() || start.elapsed() >= wait) {
+                return ended;
             }
         }
     }
-    false
 }
 
 pub fn interfaces() -> Result<Vec<Interface>, ScanError> {
@@ -632,11 +668,17 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanOutput, ScanError> {
 
     if opts.trigger {
         // Subscribe before triggering so we don't miss the completion event.
-        let ev = nl.scan_group.and_then(|g| {
-            let s = Sock::open().ok()?;
-            s.join_group(g).ok()?;
-            Some(s)
-        });
+        let mut log = SCAN_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        if log.is_none() {
+            *log = ScanLog::subscribe(nl.scan_group).map(|sock| ScanLog {
+                sock,
+                waiting: HashMap::new(),
+            });
+        }
+        if let Some(log) = log.as_mut() {
+            log.read(ifindex, Duration::ZERO);
+            log.waiting.entry(ifindex).or_insert_with(Instant::now);
+        }
         let mut triggered = true;
         match nl.trigger(ifindex) {
             // stage 1 (no dwell setting) is common and usually harmless, so stay quiet about it
@@ -665,14 +707,40 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanOutput, ScanError> {
                 warnings.push(format!("TRIGGER_SCAN failed: {e}"));
             }
         }
-        if triggered && opts.wait {
-            if let Some(ev) = &ev {
-                if !wait_scan_done(ev, ifindex, Duration::from_secs(10)) {
-                    warnings.push("scan did not complete within 10 s".into());
+        if let Some(log) = log.as_mut().filter(|_| triggered) {
+            let mut lost = false;
+            if opts.wait {
+                match log.read(ifindex, SCAN_TIMEOUT) {
+                    None => {
+                        lost = true;
+                        warnings.push(format!(
+                            "scan did not complete within {} s",
+                            SCAN_TIMEOUT.as_secs()
+                        ));
+                    }
+                    Some(NL80211_CMD_SCAN_ABORTED) => {
+                        warnings.push("scan was aborted; showing cached results".into())
+                    }
+                    Some(_) => {}
                 }
             } else {
-                std::thread::sleep(Duration::from_secs(4));
+                let since = log.waiting[&ifindex].elapsed();
+                if since > EXPIRE {
+                    lost = true;
+                    warnings.push(format!(
+                        "no scan has completed for {} s; showing cached results",
+                        since.as_secs()
+                    ));
+                }
             }
+            // a driver reload ends the subscription without an error
+            if lost {
+                if let Some(sock) = ScanLog::subscribe(nl.scan_group) {
+                    log.sock = sock;
+                }
+            }
+        } else if triggered && opts.wait {
+            std::thread::sleep(Duration::from_secs(4));
         }
     }
     let bss = nl.dump(ifindex)?;
@@ -686,6 +754,8 @@ pub fn scan(opts: &ScanOptions) -> Result<ScanOutput, ScanError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::IntoRawFd;
+    use std::os::unix::net::UnixDatagram;
     #[test]
     fn attr_roundtrip() {
         let mut b = Vec::new();
@@ -752,5 +822,50 @@ mod tests {
         put_attr(&mut ht, NL80211_RATE_INFO_MCS, &[15]);
         assert_eq!(parse_rate(&ht), (Some(130.0), Some(7), Some(2)));
         assert_eq!(parse_rate(&[]), (None, None, None));
+    }
+
+    fn event(cmd: u8, ifindex: u32) -> Vec<u8> {
+        let mut body = vec![cmd, 1, 0, 0];
+        put_attr(&mut body, NL80211_ATTR_IFINDEX, &ifindex.to_ne_bytes());
+        let mut msg = (16 + body.len() as u32).to_ne_bytes().to_vec();
+        msg.extend([0; 12]);
+        msg.extend(body);
+        msg
+    }
+
+    #[test]
+    fn scan_log() {
+        let (kernel, ours) = UnixDatagram::pair().unwrap();
+        let fd = ours.into_raw_fd();
+        let mut log = ScanLog {
+            sock: Sock { fd, seq: 0 },
+            waiting: HashMap::from([(3, Instant::now()), (4, Instant::now())]),
+        };
+        let send = |cmd, idx| kernel.send(&event(cmd, idx)).unwrap();
+        let waiting = |log: &ScanLog| [3, 4].map(|i| log.waiting.contains_key(&i));
+
+        // nothing queued: returns at once
+        let t = Instant::now();
+        assert_eq!(log.read(3, Duration::ZERO), None);
+        assert!(t.elapsed() < Duration::from_millis(200));
+        // an aborted scan brings no results; a finished one counts for its own interface only
+        send(NL80211_CMD_SCAN_ABORTED, 3);
+        send(NL80211_CMD_NEW_SCAN_RESULTS, 4);
+        log.read(3, Duration::ZERO);
+        assert_eq!(waiting(&log), [true, false]);
+        send(NL80211_CMD_NEW_SCAN_RESULTS, 3);
+        log.read(3, Duration::ZERO);
+        assert_eq!(waiting(&log), [false, false]);
+
+        // waiting: until our interface's scan ends, one way or the other, or the time is up
+        let long = Duration::from_secs(5);
+        send(NL80211_CMD_NEW_SCAN_RESULTS, 4);
+        send(NL80211_CMD_SCAN_ABORTED, 3);
+        send(NL80211_CMD_NEW_SCAN_RESULTS, 3);
+        assert_eq!(log.read(3, long), Some(NL80211_CMD_SCAN_ABORTED));
+        assert_eq!(log.read(3, long), Some(NL80211_CMD_NEW_SCAN_RESULTS));
+        send(NL80211_CMD_NEW_SCAN_RESULTS, 4);
+        assert_eq!(log.read(3, Duration::from_millis(50)), None);
+        assert!(t.elapsed() < Duration::from_secs(2));
     }
 }
