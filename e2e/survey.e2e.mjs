@@ -476,7 +476,7 @@ try {
     await minutes();
     check("C2 open dialog shows the changes, SSID escaped", await rows(), [`Channel|hall-1|<b>net|${BSSID}|-50|5 GHz ch 36 → 5 GHz ch 100`, `SSID|hall-1|<b>net|${BSSID}|-50|event-net → <b>net`].join("\n"));
     await watch("ssid:other");
-    check("C3 Watch hides what doesn't match", [await text("st-changes"), await ev(`document.querySelector("#changes-table tbody").innerText.trim()`)].join(), "No AP changes,No changes yet.");
+    check("C3 Watch hides what doesn't match", [await text("st-changes"), await ev(`document.querySelector("#changes-table tbody").innerText.trim()`)].join(), "No AP changes,No matching changes.");
     await watch("ssid:event-net");
     check("C4 and shows what matched before the change", await text("st-changes"), "2 AP changes");
     await watch("");

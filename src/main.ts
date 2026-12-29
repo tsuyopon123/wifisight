@@ -336,7 +336,7 @@ function renderChanges() {
       `<td>${esc(b.bssid)}</td><td class="num">${b.rssiDbm}</td><td>${esc(what)}</td></tr>`
     );
   };
-  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">No changes yet.</td></tr>`);
+  setHtml($("changes-table").querySelector("tbody")!, events.map(row).join("") || `<tr><td colspan="7">${state.apEvents.length ? "No matching changes." : "No changes yet."}</td></tr>`);
 }
 
 const explainErr = (err: string) => explain(err, state.probe ?? "", state.os, api.isProbePage);
