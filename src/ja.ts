@@ -259,8 +259,8 @@ export const JA = {
   "Location access is off": "位置情報がオフです",
   "macOS only lets apps scan Wi-Fi with Location Services on: System Settings › Privacy & Security › Location Services.":
     "Wi-Fi のスキャンに必要です。システム設定 › プライバシーとセキュリティ › 位置情報サービス で許可してください。",
-  "Windows needs Settings › Privacy & security › Location › “Let desktop apps access your location” to scan Wi-Fi.":
-    "Wi-Fi のスキャンに必要です。設定 › プライバシーとセキュリティ › 位置情報 で、デスクトップアプリに許可してください。",
+  "To scan Wi-Fi, turn on Location services, then “Let desktop apps access your location”, in Settings › Privacy & security › Location.":
+    "Wi-Fi のスキャンに必要です。設定 › プライバシーとセキュリティ › 位置情報 で、位置情報サービスをオンにし、デスクトップアプリにも許可してください。",
   "Scanning isn't permitted": "スキャンの権限がありません",
   "Active scans need CAP_NET_ADMIN: sudo setcap cap_net_admin+ep <path to wifisight>, or run NetworkManager.":
     "スキャンには CAP_NET_ADMIN が必要です。sudo setcap cap_net_admin+ep <wifisight のパス> を実行するか、NetworkManager を動かしてください。",
