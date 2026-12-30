@@ -1208,7 +1208,7 @@ async function init() {
     holdScans,
     status: (msg) => ($("st-warn").textContent = msg),
   });
-  onLang.push(timeline.relang);
+  onLang.push(timeline.render);
   timeline.init({ targets: () => state.checkTargets, color: checkColor, checksOn: () => state.checksOn && state.checkTargets.length > 0, startChecks, isWatched }, stamp);
   if (api.hasBackend) recordSource();
   render();

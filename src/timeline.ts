@@ -154,11 +154,10 @@ export function render() {
     const what = p.targets.map((t) => `${targetLabel(t.name)} ${tl(t.lost ? "failed" : "slow")}`);
     return (
       `<tr data-from="${p.from}" data-to="${p.to}" data-kbd tabindex="0" class="${on ? "sel" : ""}"><td>${date || range > 43200000 ? esc(day(p.from)) + " " : ""}${clock(p.from)}</td>` +
-      `<td class="num">${now ? tl("ongoing") : fmtAgo(p.to - p.from + 5000)}</td><td title="${esc(what.join("\n"))}">${esc(what.slice(0, 2).join(", "))}${what.length > 2 ? ` +${what.length - 2}` : ""}</td>` +
-      `<td><b>${esc(tl(p.side))}</b></td><td>${esc(p.why)}</td></tr>`
+      `<td class="num">${now ? tl("ongoing") : fmtAgo(p.to - p.from + 5000)}</td><td>${esc(what.join(", "))}</td></tr>`
     );
   };
-  setHtml($("tl-problems").querySelector("tbody")!, [...found].reverse().map(row).join("") || `<tr><td colspan="5">${loading ? "" : tl("No problems found.")}</td></tr>`, ["data-from"]);
+  setHtml($("tl-problems").querySelector("tbody")!, [...found].reverse().map(row).join("") || `<tr><td colspan="3">${loading ? "" : tl("No problems found.")}</td></tr>`, ["data-from"]);
 }
 
 /** Lanes top to bottom, in CSS pixels. */
@@ -566,12 +565,6 @@ export function init(h: Host, stamp: () => string) {
   // closing or hiding the app: don't lose the last seconds
   document.addEventListener("visibilitychange", flush);
   window.addEventListener("pagehide", flush);
-}
-
-/** After a change of the language: the reasons are texts too. */
-export function relang() {
-  analyze();
-  render();
 }
 
 export function setActive(on: boolean) {

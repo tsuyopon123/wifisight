@@ -4,7 +4,7 @@
 /** The same in Japanese. */
 export const SAME = [
   "SSID", "BSSID", "AP", "BSS", "SNR", "PHY", "NSS", "k/v/r", "MLO", "AKM", "BSS Color", "BSS Load", "Pairwise", "Group", "Group mgmt",
-  "PMF (802.11w)", "Roaming Consortium", "802.11k / 802.11v / 802.11r", "IE", "WPS", "RSSI (dBm)", "Wi-Fi", "LAN", "TX (Mbps)", "Probe",
+  "PMF (802.11w)", "Roaming Consortium", "802.11k / 802.11v / 802.11r", "IE", "WPS", "RSSI (dBm)", "TX (Mbps)", "Probe",
 ] as const;
 
 export const JA = {
@@ -315,27 +315,9 @@ export const JA = {
   "AP back": "AP 再検出",
   "Problem at": "発生時刻",
   "Lasted": "継続時間",
-  "Look at": "調べる場所",
-  "Where to look first: a hint, not proof": "最初に調べる場所の目安（断定ではありません）",
-  "Why": "理由",
   "No problems found.": "問題は見つかりませんでした",
   "ongoing": "継続中",
   "slow": "遅い",
-  "Wi-Fi or LAN": "Wi-Fi か LAN",
-  "Upstream": "上流",
-  "Unclear": "不明",
-  "disconnected": "切断あり",
-  "roamed": "ローミングあり",
-  "signal {a} → {b} dBm": "信号強度 {a} → {b} dBm",
-  "weak signal, {n} dBm": "信号が弱い（{n} dBm）",
-  "others are fine": "ほかの宛先は正常",
-  "gateway is fine": "gateway は正常",
-  "gateway too": "gateway も失敗",
-  "beyond the gateway is fine": "gateway の先は正常",
-  "not on Wi-Fi": "Wi-Fi 未接続",
-  "signal steady": "信号強度は安定",
-  "signal unknown": "信号強度は不明",
-  "gateway not checked": "gateway は未チェック",
   "Delete the whole recording?": "記録をすべて削除しますか？",
   "Not saved: {e}": "保存できません: {e}",
   "Not deleted: {e}": "削除できません: {e}",
