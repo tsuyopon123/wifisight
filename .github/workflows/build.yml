@@ -19,7 +19,9 @@ jobs:
       matrix:
         # ubuntu-22.04-arm = aarch64 CLI for the Raspberry Pi probe (docs/probe.md); 22.04 so the
         # binary needs glibc 2.35 at most (Raspberry Pi OS bookworm has 2.36)
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+        # macos-26-intel, not macos-latest: GitHub is short of arm64 Mac runners (since about 2026-11) and
+        # cancels jobs that wait 15 minutes for one. Builds are universal either way.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -55,9 +57,9 @@ jobs:
       - name: Universal CLI (macOS)
         if: runner.os == 'macOS'
         run: |
-          rustup target add x86_64-apple-darwin
-          cargo build -p wifi-cli --release --target x86_64-apple-darwin
-          lipo -create target/release/wifisight-cli target/x86_64-apple-darwin/release/wifisight-cli -output wifisight-cli-universal
+          rustup target add aarch64-apple-darwin
+          cargo build -p wifi-cli --release --target aarch64-apple-darwin
+          lipo -create target/release/wifisight-cli target/aarch64-apple-darwin/release/wifisight-cli -output wifisight-cli-universal
           mv wifisight-cli-universal target/release/wifisight-cli
       - uses: actions/upload-artifact@v7
         with:
@@ -105,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-26-intel
             # app: the updater's .app.tar.gz is only made when the app bundle is a target
             args: "--target universal-apple-darwin --bundles app,dmg"
           - platform: ubuntu-22.04
@@ -123,7 +125,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Linux deps
         if: runner.os == 'Linux'
@@ -208,7 +210,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.signing.outcome == 'success'
         with:
-          name: wifisight-cli-macos-latest
+          name: wifisight-cli-macos-26-intel
           path: cli
       - name: Notarize the .dmg and the CLI, and verify (macOS)
         if: steps.signing.outcome == 'success'
@@ -241,7 +243,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: steps.signing.outcome == 'success'
         with:
-          name: wifisight-cli-macos-latest
+          name: wifisight-cli-macos-26-intel
           path: cli/wifisight-cli
           overwrite: true
       - name: dpkg version (~ for pre-releases)
@@ -293,7 +295,7 @@ jobs:
           # standalone copy for the bare .exe downloads
           cp bundle-ubuntu-22.04/THIRD_PARTY_LICENSES.html out/
           # in-app updater: macOS updates from the .app.tar.gz, the others from the installers above
-          cp "$(find bundle-macos-latest -name '*.app.tar.gz')" "out/WiFiSight_${GITHUB_REF_NAME#v}_universal.app.tar.gz"
+          cp "$(find bundle-macos-26-intel -name '*.app.tar.gz')" "out/WiFiSight_${GITHUB_REF_NAME#v}_universal.app.tar.gz"
           base=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME
           entry() { # $1 = file under bundle-*, $2 = its asset name in out/
             jq -n --arg url "$base/$2" --rawfile sig "$1.sig" '{url: $url, signature: $sig}'
@@ -308,7 +310,7 @@ jobs:
             '{version: $v, pub_date: $d, platforms: {
               "darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win,
               "linux-x86_64-deb": $deb64, "linux-aarch64-deb": $debarm}}' > out/latest.json
-          for pair in ubuntu-22.04:linux-x86_64 ubuntu-22.04-arm:linux-aarch64 macos-latest:macos-universal; do
+          for pair in ubuntu-22.04:linux-x86_64 ubuntu-22.04-arm:linux-aarch64 macos-26-intel:macos-universal; do
             src=${pair%%:*} dst=wifisight-cli-${GITHUB_REF_NAME}-${pair##*:}
             chmod +x wifisight-cli-$src/wifisight-cli
             tar -czf out/$dst.tar.gz -C wifisight-cli-$src wifisight-cli -C "$PWD/out" THIRD_PARTY_LICENSES.html
