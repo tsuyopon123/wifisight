@@ -1811,7 +1811,7 @@ button.icon-label svg {
   white-space: nowrap;
 }
 #tl-problems td:last-child {
-  width: 50%;
+  width: 100%;
   white-space: normal;
 }
 #tl-problems tr[data-from] {

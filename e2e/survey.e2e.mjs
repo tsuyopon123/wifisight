@@ -546,12 +546,12 @@ try {
     })()`);
     for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "4", code: "Digit4", windowsVirtualKeyCode: 52, modifiers: 2 });
     await waitFor(`!document.getElementById("timeline").hidden && document.querySelector("#tl-problems tr[data-from]")`);
-    check("T3 Ctrl+4 shows it, with the problem and where to look", await rows(), "1m00s|ping4 192.0.2.1 failed|Upstream|gateway is fine");
+    check("T3 Ctrl+4 shows it, with the problem", await rows(), "1m00s|ping4 192.0.2.1 failed");
     const shown = () => ev(`document.getElementById("tl-span").textContent`);
     const all = await shown();
     await ev(`document.querySelector("#tl-problems tr[data-from]").click()`);
     await sleep(100);
-    check("T4 a click on it zooms in", [(await shown()) !== all, await ev(`document.getElementById("tl-live").textContent`), (await rows()).includes("Upstream")].join(), "true,Reset zoom,true");
+    check("T4 a click on it zooms in", [(await shown()) !== all, await ev(`document.getElementById("tl-live").textContent`), (await rows()).includes("192.0.2.1 failed")].join(), "true,Reset zoom,true");
     await ev(`document.getElementById("tl-live").click()`);
     const box = await ev(`(({ left, top, width, height }) => ({ left, top, width, height }))(document.getElementById("tl-chart").getBoundingClientRect())`);
     const y = box.top + box.height / 2;
