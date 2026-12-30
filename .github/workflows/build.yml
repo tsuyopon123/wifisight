@@ -19,7 +19,9 @@ jobs:
       matrix:
         # ubuntu-22.04-arm = aarch64 CLI for the Raspberry Pi probe (docs/probe.md); 22.04 so the
         # binary needs glibc 2.35 at most (Raspberry Pi OS bookworm has 2.36)
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+        # macos-26-intel, not macos-latest: GitHub is short of arm64 Mac runners (since about 2026-11) and
+        # cancels jobs that wait 15 minutes for one. Builds are universal either way.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -55,9 +57,9 @@ jobs:
       - name: Universal CLI (macOS)
         if: runner.os == 'macOS'
         run: |
-          rustup target add x86_64-apple-darwin
-          cargo build -p wifi-cli --release --target x86_64-apple-darwin
-          lipo -create target/release/wifisight-cli target/x86_64-apple-darwin/release/wifisight-cli -output wifisight-cli-universal
+          rustup target add aarch64-apple-darwin
+          cargo build -p wifi-cli --release --target aarch64-apple-darwin
+          lipo -create target/release/wifisight-cli target/aarch64-apple-darwin/release/wifisight-cli -output wifisight-cli-universal
           mv wifisight-cli-universal target/release/wifisight-cli
       - uses: actions/upload-artifact@v7
         with:
@@ -105,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-26-intel
             # app: the updater's .app.tar.gz is only made when the app bundle is a target
             args: "--target universal-apple-darwin --bundles app,dmg"
           - platform: ubuntu-22.04
@@ -123,7 +125,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Linux deps
         if: runner.os == 'Linux'
@@ -136,6 +138,54 @@ jobs:
       # regenerate so the bundled notices match Cargo.lock (bundle.resources)
       - run: cargo about generate about.hbs -o THIRD_PARTY_LICENSES.html
       - run: npm ci
+      # macOS release builds are signed with Developer ID and notarized. Repository secrets:
+      #   APPLE_CERTIFICATE           "Developer ID Application" certificate + key, base64 of the .p12
+      #   APPLE_CERTIFICATE_PASSWORD  password of that .p12
+      #   APPLE_API_KEY_P8            App Store Connect API team key, contents of the .p8
+      #   APPLE_API_KEY               its key ID
+      #   APPLE_API_ISSUER            its issuer ID
+      # Only on v* tags and manual runs (to try signing without a release); PRs and main stay unsigned.
+      - name: Set up signing (macOS)
+        id: signing
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          # fail instead of releasing an unsigned app
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY APPLE_API_ISSUER; do
+            [[ -n ${!v} ]] || { echo "::error::set the $v secret to sign the macOS build"; exit 1; }
+          done
+          umask 077
+          kc=$RUNNER_TEMP/signing.keychain-db
+          kcpw=$(uuidgen)
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          base64 --decode <<<"$APPLE_CERTIFICATE" > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -f pkcs12 -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          # lets codesign use the key without a password prompt
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)
+          if [[ -z $identity ]]; then
+            echo "::error::APPLE_CERTIFICATE has no valid Developer ID Application identity"
+            # what it has instead, without the names
+            security find-identity "$kc" | sed 's/: .*"/"/'
+            exit 1
+          fi
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          # tauri build signs, notarizes and staples the .app when these are set
+          {
+            echo "APPLE_SIGNING_IDENTITY=$identity"
+            echo "APPLE_API_KEY=$APPLE_API_KEY"
+            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+          } >> "$GITHUB_ENV"
       - name: Build
         shell: bash
         env:
@@ -157,6 +207,45 @@ jobs:
           fi
           echo "$conf" > "$RUNNER_TEMP/override.json"
           npm run tauri build -- ${{ matrix.args }} --config "$RUNNER_TEMP/override.json"
+      - uses: actions/download-artifact@v8
+        if: steps.signing.outcome == 'success'
+        with:
+          name: wifisight-cli-macos-26-intel
+          path: cli
+      - name: Notarize the .dmg and the CLI, and verify (macOS)
+        if: steps.signing.outcome == 'success'
+        run: |
+          notarize() {
+            local out
+            out=$(xcrun notarytool submit "$1" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+              --issuer "$APPLE_API_ISSUER" --wait --output-format json)
+            echo "$out"
+            [[ $(jq -r .status <<<"$out") == Accepted ]] || { echo "::error::notarization of $1 failed"; exit 1; }
+          }
+          bundle=target/universal-apple-darwin/release/bundle
+          app=$bundle/macos/WiFiSight.app
+          dmg=$(ls "$bundle"/dmg/*.dmg)
+          # tauri only signs the .dmg; the app inside is already notarized
+          notarize "$dmg"
+          xcrun stapler staple "$dmg"
+          # a bare binary can't be stapled: macOS looks its ticket up online
+          codesign --force --options runtime --timestamp --identifier dev.tsuyopon.wifisight-cli \
+            --sign "$APPLE_SIGNING_IDENTITY" cli/wifisight-cli
+          ditto -c -k cli/wifisight-cli "$RUNNER_TEMP/cli.zip"
+          notarize "$RUNNER_TEMP/cli.zip"
+
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          codesign --verify --strict --verbose=2 cli/wifisight-cli
+      # replaces the unsigned CLI from the test job; the release job packages this one
+      - uses: actions/upload-artifact@v7
+        if: steps.signing.outcome == 'success'
+        with:
+          name: wifisight-cli-macos-26-intel
+          path: cli/wifisight-cli
+          overwrite: true
       - name: dpkg version (~ for pre-releases)
         if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
         env:
@@ -206,7 +295,7 @@ jobs:
           # standalone copy for the bare .exe downloads
           cp bundle-ubuntu-22.04/THIRD_PARTY_LICENSES.html out/
           # in-app updater: macOS updates from the .app.tar.gz, the others from the installers above
-          cp "$(find bundle-macos-latest -name '*.app.tar.gz')" "out/WiFiSight_${GITHUB_REF_NAME#v}_universal.app.tar.gz"
+          cp "$(find bundle-macos-26-intel -name '*.app.tar.gz')" "out/WiFiSight_${GITHUB_REF_NAME#v}_universal.app.tar.gz"
           base=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME
           entry() { # $1 = file under bundle-*, $2 = its asset name in out/
             jq -n --arg url "$base/$2" --rawfile sig "$1.sig" '{url: $url, signature: $sig}'
@@ -221,7 +310,7 @@ jobs:
             '{version: $v, pub_date: $d, platforms: {
               "darwin-aarch64": $mac, "darwin-x86_64": $mac, "windows-x86_64": $win,
               "linux-x86_64-deb": $deb64, "linux-aarch64-deb": $debarm}}' > out/latest.json
-          for pair in ubuntu-22.04:linux-x86_64 ubuntu-22.04-arm:linux-aarch64 macos-latest:macos-universal; do
+          for pair in ubuntu-22.04:linux-x86_64 ubuntu-22.04-arm:linux-aarch64 macos-26-intel:macos-universal; do
             src=${pair%%:*} dst=wifisight-cli-${GITHUB_REF_NAME}-${pair##*:}
             chmod +x wifisight-cli-$src/wifisight-cli
             tar -czf out/$dst.tar.gz -C wifisight-cli-$src wifisight-cli -C "$PWD/out" THIRD_PARTY_LICENSES.html
