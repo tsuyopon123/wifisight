@@ -17,32 +17,14 @@ function rec(secs: number, { rssi = () => -55, scan, targets = {} }: Opt): Rec[]
   return out;
 }
 const within = (a: number, b: number, bad: Ms, ok: Ms) => (s: number) => (s >= a && s < b ? bad : ok);
-const brief = (r: Rec[]) => problems(r).map((p) => [(p.from - T0) / 1000, (p.to - T0) / 1000, p.side, p.why].join("|"));
+const brief = (r: Rec[]) => problems(r).map((p) => [(p.from - T0) / 1000, (p.to - T0) / 1000, ...p.targets.map((t) => `${t.name} ${t.lost}/${t.slow}`)].join("|"));
 const roam = (s: number, from: string | null, to: string | null): Rec =>
   ({ k: "roam", t: T0 + s * 1000, from: from ?? "", to: to ?? "", e: { t: T0 + s * 1000, from, to, rssiBefore: -80, rssiAfter: -50, txBefore: 10, txAfter: 400 } });
 
-// upstream: only what is behind the gateway fails
-assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: within(300, 330, null, 10), [WEB]: within(305, 330, null, 50) } })), ["300|325|Upstream|gateway is fine"]);
-// ...slow counts as well
-assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: within(300, 330, 900, 10) } })), ["300|325|Upstream|gateway is fine"]);
-// Wi-Fi: everything fails as the signal drops
-assert.deepEqual(brief(rec(600, { rssi: within(300, 330, -80, -55) as (s: number) => number, targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } })), ["300|325|Wi-Fi|gateway too · signal -55 → -80 dBm"]);
-// ...a roam
-{
-  const r = rec(600, { targets: { [GW]: within(300, 315, null, 3), [NET]: within(300, 315, null, 10) } });
-  insert(r, roam(298, "a", "b"));
-  assert.deepEqual(brief(r), ["300|310|Wi-Fi|gateway too · roamed"]);
-}
-// ...or neither
-assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } })), ["300|325|Wi-Fi or LAN|gateway too · signal steady"]);
-// a wired probe has no signal
-assert.deepEqual(brief(rec(600, { rssi: () => null, targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } })), ["300|325|LAN|gateway too · not on Wi-Fi"]);
-// no record of the link (no location access): nothing is said about it
-assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: within(300, 330, null, 10) } }).filter((r) => r.k !== "link")), ["300|325|Wi-Fi or LAN|gateway too · signal unknown"]);
-// one target alone, and a gateway that ignores pings now and then
-assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: () => 10, [WEB]: within(300, 330, null, 50) } })), ["300|325|Target|others are fine"]);
-assert.deepEqual(brief(rec(600, { targets: { [GW]: within(300, 330, null, 3), [NET]: () => 10 } })), ["300|325|Target|beyond the gateway is fine"]);
-assert.deepEqual(brief(rec(600, { targets: { [NET]: within(300, 330, null, 10) } })), ["300|325|Unclear|gateway not checked"]);
+// targets that fail together are one problem; those that answer aren't in it
+assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: within(300, 330, null, 10), [WEB]: within(305, 330, null, 50) } })), [`300|325|${NET} 6/0|${WEB} 5/0`]);
+// slow counts as well
+assert.deepEqual(brief(rec(600, { targets: { [GW]: () => 3, [NET]: within(300, 330, 900, 10) } })), [`300|325|${NET} 0/6`]);
 // no problem: one lost ping, two while scanning, slow while scanning, a target that never answered
 assert.deepEqual(brief(rec(600, { targets: { [NET]: within(300, 305, null, 10) } })), []);
 assert.deepEqual(brief(rec(600, { scan: true, targets: { [NET]: within(300, 310, null, 10) } })), []);

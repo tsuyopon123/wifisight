@@ -50,16 +50,10 @@ export function indexAt(recs: Rec[], t: number): number {
   return lo;
 }
 
-export const isGateway = (target: string) => /^ping[46] gateway$/.test(target);
-
-export type Side = "Wi-Fi" | "Wi-Fi or LAN" | "LAN" | "Upstream" | "Target" | "Unclear";
-
 export interface Problem {
   from: number;
   to: number;
   targets: { name: string; lost: number; slow: number }[];
-  side: Side;
-  why: string;
 }
 
 /** One lost ping is no problem. While the radio scans even two aren't. */
@@ -72,10 +66,6 @@ const SLOW_TIMES = 5;
 const WORKED = 3;
 /** Runs this close together are one problem. */
 const JOIN_MS = 15000;
-/** The signal and roams from this long before a problem count as its signs. */
-const BEFORE_MS = 10000;
-const WEAK_DBM = -75;
-const DROP_DB = 12;
 
 const quantile = (v: number[], q: number) => [...v].sort((a, b) => a - b)[Math.floor((v.length - 1) * q)];
 
@@ -128,20 +118,16 @@ function runs(checks: Kind<"check">[], sources: number[]): Run[] {
   return out;
 }
 
-/** Times when checks failed or were slow, oldest first, each with where to look first. */
+/** Times when checks failed or were slow, oldest first. */
 export function problems(recs: Rec[]): Problem[] {
   const byTarget = new Map<string, Kind<"check">[]>();
-  const links: Kind<"link">[] = [];
-  const roams: Kind<"roam">[] = [];
   const sources: number[] = [];
   for (const r of recs) {
     if (r.k === "check") {
       const l = byTarget.get(r.target);
       if (l) l.push(r);
       else byTarget.set(r.target, [r]);
-    } else if (r.k === "link") links.push(r);
-    else if (r.k === "roam") roams.push(r);
-    else if (r.k === "source") sources.push(r.t);
+    } else if (r.k === "source") sources.push(r.t);
   }
   const all = [...byTarget.values()].flatMap((c) => runs(c, sources)).sort((a, b) => a.from - b.from);
   const groups: Run[][] = [];
@@ -159,36 +145,8 @@ export function problems(recs: Rec[]): Problem[] {
       const t = targets.get(r.target) ?? { name: r.target, lost: 0, slow: 0 };
       targets.set(r.target, { name: r.target, lost: t.lost + r.lost, slow: t.slow + r.slow });
     }
-    /** Targets that answered throughout. */
-    const fine = [...byTarget].filter(([name, c]) => !targets.has(name) && c.some((s) => s.t >= from && s.t <= to + JOIN_MS && s.ms != null)).map(([name]) => name);
-    return { from, to, targets: [...targets.values()], ...judge([...targets.keys()], fine, from, to, links, roams) };
+    return { from, to, targets: [...targets.values()] };
   });
-}
-
-function judge(bad: string[], fine: string[], from: number, to: number, links: Kind<"link">[], roams: Kind<"roam">[]): { side: Side; why: string } {
-  const signs: string[] = [];
-  const near = roams.filter((r) => r.t >= from - BEFORE_MS && r.t <= to);
-  if (near.some((r) => !r.e.to)) signs.push("disconnected");
-  if (near.some((r) => r.e.from && r.e.to)) signs.push("roamed");
-  const now = links.filter((l) => l.t >= from - BEFORE_MS && l.t <= to);
-  const during = now.filter((l) => l.rssi != null).map((l) => l.rssi!);
-  const before = links.filter((l) => l.t >= from - 300000 && l.t < from - BEFORE_MS && l.rssi != null).map((l) => l.rssi!);
-  const low = Math.min(...during);
-  const usual = before.length ? quantile(before, 0.5) : null;
-  if (during.length && usual != null && usual - low >= DROP_DB) signs.push(`signal ${usual} → ${low} dBm`);
-  else if (during.length && low < WEAK_DBM) signs.push(`weak signal, ${low} dBm`);
-
-  const say = (side: Side, ...why: string[]) => ({ side, why: [...why, ...signs].join(" · ") });
-  if (fine.some(isGateway)) return fine.some((t) => !isGateway(t)) ? say("Target", "others are fine") : say("Upstream", "gateway is fine");
-  if (bad.some(isGateway)) {
-    // some routers answer pings only when they have nothing else to do
-    if (fine.length) return say("Target", "beyond the gateway is fine");
-    if (signs.length) return say("Wi-Fi", "gateway too");
-    if (now.length && now.every((l) => !l.ap)) return say("LAN", "gateway too", "not on Wi-Fi");
-    return say("Wi-Fi or LAN", "gateway too", during.length ? "signal steady" : "signal unknown");
-  }
-  if (fine.length) return say("Target", "others are fine");
-  return signs.length ? say("Wi-Fi") : say("Unclear", "gateway not checked");
 }
 
 /** `q` = util.csvCell (see link.ts). */
