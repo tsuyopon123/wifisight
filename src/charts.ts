@@ -1,4 +1,5 @@
 import type { CheckSample } from "./checks";
+import { tl } from "./i18n";
 import type { Band, Sample, Track } from "./types";
 import { esc, ssidLabel, withAlpha } from "./util";
 
@@ -173,7 +174,7 @@ export class ChartView {
           }
           return best < 12 ? best : Infinity;
         },
-        hit: { bssid: t.info.bssid, html: `<b>${esc(ssidLabel(t.info))}</b><br>${t.info.bssid} · ch ${t.info.channel}<br>${t.info.rssiDbm} dBm (min ${t.minRssi} / max ${t.maxRssi})` },
+        hit: { bssid: t.info.bssid, html: `<b>${esc(ssidLabel(t.info))}</b><br>${t.info.bssid} · ch ${t.info.channel}<br>${t.info.rssiDbm} dBm (${tl("min {min} / max {max}", { min: t.minRssi, max: t.maxRssi })})` },
       });
     }
     c.restore();
@@ -329,7 +330,7 @@ export class ChartView {
         test: (mx, my) => (mx >= lo && mx <= hi && my >= top - 2 && my <= floor ? my - top : Infinity),
         hit: {
           bssid: b.bssid,
-          html: `<b>${esc(ssidLabel(b))}</b><br>${b.bssid}<br>ch ${b.channel} · ${b.widthMhz} MHz (center ${b.centerChannel})<br>${b.rssiDbm} dBm · ${b.security.label}`,
+          html: `<b>${esc(ssidLabel(b))}</b><br>${b.bssid}<br>ch ${b.channel} · ${b.widthMhz} MHz (${tl("center {ch}", { ch: b.centerChannel })})<br>${b.rssiDbm} dBm · ${b.security.label}`,
         },
       });
     }

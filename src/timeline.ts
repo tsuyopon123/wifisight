@@ -3,6 +3,7 @@ import * as api from "./api";
 import { concerns } from "./changes";
 import { fmtMs, targetLabel } from "./checks";
 import { GAP_MS, historyCsv, indexAt, insert, parseHistory, problems, type Kind, type Problem, type Rec } from "./history";
+import { tl, type Key } from "./i18n";
 import { eventKind } from "./link";
 import type { ApEvent, BssInfo } from "./types";
 import { $, csvCell, cssVar, esc, fmtAgo, load, placeTip, save, setHtml, ssidLabel } from "./util";
@@ -19,7 +20,7 @@ interface Host {
 const LEAD_MS = 600000;
 const KEEP_MS = 7 * 86400000; // history.rs deletes what is older
 const FLUSH_MS = 5000;
-const PAD = { l: 44, r: 14, t: 6, b: 22 };
+const PAD = { l: 52, r: 14, t: 6, b: 22 };
 const [MS_LO, MS_HI] = [0.2, 5000]; // as in the Checks tab
 const [DBM_LO, DBM_HI] = [-95, -30];
 const LOSS_ROW = 7;
@@ -53,7 +54,7 @@ function flush() {
   pending = [];
   queue = queue.then(() => api.historyAppend(lines)).then(
     () => (diskError = ""),
-    (e) => (diskError = `Not saved: ${e}`),
+    (e) => (diskError = tl("Not saved: {e}", { e: String(e) })),
   );
 }
 
@@ -71,7 +72,7 @@ async function reload() {
   try {
     recs = parseHistory(await read);
   } catch (e) {
-    error = `Can't read the history: ${e}`;
+    error = tl("Can't read the history: {e}", { e: String(e) });
   }
   if (g !== loadGen) return;
   loading = false;
@@ -110,18 +111,18 @@ const colorOf = (target: string, i: number) => {
   return host.color(now >= 0 ? now : host.targets().length + i);
 };
 
-const AP_KIND: Record<ApEvent["kind"], string> = { new: "New AP", lost: "AP lost", back: "AP back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
+const AP_KIND: Record<ApEvent["kind"], Key> = { new: "New AP", lost: "AP lost", back: "AP back", ssid: "SSID", channel: "Channel", width: "Width", security: "Security" };
 
 /** An event as one line of text, "" = not shown. */
 function eventText(r: Rec): string {
-  if (r.k === "source") return `Measuring from ${r.name}`;
+  if (r.k === "source") return tl("Measuring from {name}", { name: r.name.replace(/^this computer/, tl("this computer")) }); // recorded in English;
   if (r.k === "roam") {
     const kind = eventKind(r.e);
-    return kind === "roam" ? `Roam: ${r.from} → ${r.to}` : kind === "connect" ? `Connected: ${r.to}` : `Disconnected: ${r.from}`;
+    return kind === "roam" ? tl("Roam: {from} → {to}", { from: r.from, to: r.to }) : kind === "connect" ? tl("Connected: {ap}", { ap: r.to }) : tl("Disconnected: {ap}", { ap: r.from });
   }
   if (r.k !== "ap" || !concerns(r.e, host.isWatched)) return "";
   const b = r.e.info;
-  return `${AP_KIND[r.e.kind]}: ${b.apName || ssidLabel(b)} (${b.bssid})${r.e.to ? ` ${r.e.from} → ${r.e.to}` : ""}`;
+  return `${tl(AP_KIND[r.e.kind])}: ${b.apName || ssidLabel(b)} (${b.bssid})${r.e.to ? ` ${r.e.from} → ${r.e.to}` : ""}`;
 }
 
 export function render() {
@@ -131,7 +132,7 @@ export function render() {
   const date = day(s.from) !== today || day(s.to) !== today;
   $("tl-span").textContent = `${date ? day(s.from) + " " : ""}${clock(s.from, false)} – ${date && day(s.from) !== day(s.to) ? day(s.to) + " " : ""}${clock(s.to, false)}`;
   $("tl-live").hidden = end === null && !zoom;
-  $("tl-live").textContent = zoom ? "Reset zoom" : "Now";
+  $("tl-live").textContent = tl(zoom ? "Reset zoom" : "Now|live");
   $<HTMLButtonElement>("tl-next").disabled = end === null && (!zoom || zoom.to > Date.now() - 1000);
   $<HTMLButtonElement>("tl-in").disabled = s.to - s.from <= MIN_MS;
   $<HTMLButtonElement>("tl-out").disabled = !zoom;
@@ -140,7 +141,7 @@ export function render() {
   $("tl-off").hidden = host.checksOn() || !api.hasBackend;
   const some = data.length && data[data.length - 1].t >= s.from;
   $("tl-empty").hidden = !!some;
-  $("tl-empty").firstElementChild!.textContent = loading ? "Loading…" : !api.hasBackend ? "Needs the app or a probe." : "Nothing recorded in this time.";
+  $("tl-empty").firstElementChild!.textContent = tl(loading ? "Loading…" : !api.hasBackend ? "Needs the app or a probe." : "Nothing recorded in this time.");
 
   const names = targetsIn(data);
   setHtml($("tl-legend"), names.map((t, i) => `<span><i style="background:${colorOf(t, i)}"></i>${esc(targetLabel(t))}</span>`).join(""));
@@ -150,13 +151,13 @@ export function render() {
   const row = (p: Problem) => {
     const now = end === null && Date.now() - p.to < 20000;
     const on = zoom && zoom.from <= p.from && zoom.to >= p.to && zoom.to - zoom.from < range;
-    const what = p.targets.map((t) => `${targetLabel(t.name)} ${t.lost ? "failed" : "slow"}`);
+    const what = p.targets.map((t) => `${targetLabel(t.name)} ${tl(t.lost ? "failed" : "slow")}`);
     return (
       `<tr data-from="${p.from}" data-to="${p.to}" data-kbd tabindex="0" class="${on ? "sel" : ""}"><td>${date || range > 43200000 ? esc(day(p.from)) + " " : ""}${clock(p.from)}</td>` +
-      `<td class="num">${now ? "ongoing" : fmtAgo(p.to - p.from + 5000)}</td><td>${esc(what.join(", "))}</td></tr>`
+      `<td class="num">${now ? tl("ongoing") : fmtAgo(p.to - p.from + 5000)}</td><td>${esc(what.join(", "))}</td></tr>`
     );
   };
-  setHtml($("tl-problems").querySelector("tbody")!, [...found].reverse().map(row).join("") || `<tr><td colspan="3">${loading ? "" : "No problems found."}</td></tr>`, ["data-from"]);
+  setHtml($("tl-problems").querySelector("tbody")!, [...found].reverse().map(row).join("") || `<tr><td colspan="3">${loading ? "" : tl("No problems found.")}</td></tr>`, ["data-from"]);
 }
 
 /** Lanes top to bottom, in CSS pixels. */
@@ -231,10 +232,10 @@ function draw(from: number, to: number, names: string[]) {
   for (const v of [-40, -60, -80]) grid(yDbm(v), String(v));
   c.fillStyle = fg2;
   c.textAlign = "left";
-  c.fillText("Loss", 4, L.loss.y + L.loss.h / 2);
+  c.fillText(tl("Loss"), 4, L.loss.y + L.loss.h / 2);
   c.fillText("ms", 4, L.latency.y + 5);
   c.fillText("dBm", 4, L.signal.y + 5);
-  c.fillText("Events", 4, L.events.y + L.events.h / 2);
+  c.fillText(tl("Events"), 4, L.events.y + L.events.h / 2);
   const step = STEPS.find((s) => (iw * s) / (to - from) >= 76) ?? STEPS[STEPS.length - 1];
   const tz = new Date(from).getTimezoneOffset() * 60000; // ticks on round local times
   c.textAlign = "center";
@@ -365,13 +366,13 @@ function tipHtml(t: number, perPx: number): string {
   const out = [`<b>${clock(t)}</b>`];
   targetsIn(data).forEach((name, i) => {
     const r = closest(near.filter((r): r is Kind<"check"> => r.k === "check" && r.target === name));
-    if (r) out.push(`<span class="tl-key" style="background:${colorOf(name, i)}"></span>${esc(targetLabel(name))}: ${r.err ? "error" : r.ms == null ? "no answer" : fmtMs(r.ms)}`);
+    if (r) out.push(`<span class="tl-key" style="background:${colorOf(name, i)}"></span>${esc(targetLabel(name))}: ${r.err ? tl("error") : r.ms == null ? tl("no answer") : fmtMs(r.ms)}`);
   });
   const l = closest(near.filter((r): r is Kind<"link"> => r.k === "link"));
-  if (l) out.push(l.ap ? `${esc(l.ap)}: ${l.rssi ?? "–"} dBm${l.tx != null ? ` · tx ${Math.round(l.tx)} Mbps` : ""}` : "Not connected");
+  if (l) out.push(l.ap ? `${esc(l.ap)}: ${l.rssi ?? "–"} dBm${l.tx != null ? ` · tx ${Math.round(l.tx)} Mbps` : ""}` : tl("Not connected"));
   const ev = data.slice(indexAt(data, t - perPx * 6), indexAt(data, t + perPx * 6)).map(eventText).filter(Boolean);
   out.push(...ev.slice(0, 6).map(esc));
-  if (ev.length > 6) out.push(`+${ev.length - 6} more`);
+  if (ev.length > 6) out.push(tl("+{n} more", { n: ev.length - 6 }));
   return out.length > 1 ? out.join("<br>") : "";
 }
 
@@ -548,9 +549,9 @@ export function init(h: Host, stamp: () => string) {
     return api.saveFile(`wifisight-timeline-${stamp()}.csv`, historyCsv(recs, csvCell), "csv");
   };
   $("tl-clear").onclick = async () => {
-    if (!(await api.ask("Delete the whole recording?"))) return;
+    if (!(await api.ask(tl("Delete the whole recording?")))) return;
     pending = [];
-    queue = queue.then(() => api.historyClear()).catch((e) => (diskError = `Not deleted: ${e}`));
+    queue = queue.then(() => api.historyClear()).catch((e) => (diskError = tl("Not deleted: {e}", { e: String(e) })));
     go(null);
   };
   bindChart();

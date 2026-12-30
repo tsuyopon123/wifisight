@@ -19,8 +19,9 @@ import {
 } from "./heatmap";
 import { checkError, fmtMs, summarize, targetLabel } from "./checks";
 import { columnItems, popupMenu } from "./menu";
+import { tl, type Key } from "./i18n";
 import type { Band, BssInfo, CheckResult, Snapshot } from "./types";
-import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, placeTip, save, setHtml, setOn, signalColor, ssidLabel } from "./util";
+import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, placeTip, save, setHtml, setOn, showSsidKey, signalColor, ssidKey, ssidLabel } from "./util";
 
 interface SurveyPoint {
   id: string;
@@ -84,7 +85,7 @@ interface ApGroup {
 }
 
 // AP list columns: sortable, toggleable (persisted per machine). The ↺ action column is always shown.
-const AP_COLS: { key: string; label: string; num?: boolean; title?: string; sort: (g: ApGroup) => number | string; html: (g: ApGroup) => string }[] = [
+const AP_COLS: { key: string; label: Key; num?: boolean; title?: Key; sort: (g: ApGroup) => number | string; html: (g: ApGroup) => string }[] = [
   { key: "ap", label: "AP", sort: (g) => g.label.toLowerCase(), html: (g) => `<span class="swatch" style="background:${colorFor(g.key)}"></span>${esc(g.label)}` },
   { key: "ssid", label: "SSID", sort: (g) => g.ssids.join(", ").toLowerCase(), html: (g) => esc(g.ssids.join(", ")) },
   { key: "vendor", label: "Vendor", sort: (g) => g.vendor.toLowerCase(), html: (g) => esc(g.vendor) },
@@ -109,7 +110,7 @@ type Metric = "signal" | "second" | "snr" | "cci" | "channel" | "latency" | "los
 const SIGNAL_LEGEND = [...SIGNAL_STEPS.map((s) => `≥${s}`), `<${SIGNAL_STEPS[SIGNAL_STEPS.length - 1]}`];
 
 // steps = class boundaries good → bad; `higher` = bigger is better
-const METRICS: Record<Metric, { label: string; unit: string; steps: number[]; higher: boolean; dbm: boolean; legend: string[] }> = {
+const METRICS: Record<Metric, { label: Key; unit: string; steps: number[]; higher: boolean; dbm: boolean; legend: string[] }> = {
   signal: { label: "Signal", unit: "dBm", steps: SIGNAL_STEPS, higher: true, dbm: true, legend: SIGNAL_LEGEND },
   second: { label: "2nd AP signal", unit: "dBm", steps: SIGNAL_STEPS, higher: true, dbm: true, legend: SIGNAL_LEGEND },
   snr: { label: "SNR", unit: "dB", steps: [25, 20, 15, 10], higher: true, dbm: false, legend: ["≥25", "≥20", "≥15", "≥10", "<10"] },
@@ -204,7 +205,7 @@ function visibleBssids(): string[] {
 /** BSSIDs passing the SSID / band picks: what the AP list shows. */
 function scopeBssids(): string[] {
   const bss = project?.bss ?? {};
-  return visibleBssids().filter((b) => (sel.ssid == null || ssidLabel(bss[b]) === sel.ssid) && (sel.band == null || bss[b].band === sel.band));
+  return visibleBssids().filter((b) => (sel.ssid == null || ssidKey(bss[b]) === sel.ssid) && (sel.band == null || bss[b].band === sel.band));
 }
 
 /** BSSIDs the map is drawn from: the scope, narrowed to the picked AP / BSSID. */
@@ -225,7 +226,7 @@ function apLabel(key: string): string {
 function bandsInScope(): Band[] {
   const bss = project?.bss ?? {};
   const n = new Map<Band, number>();
-  for (const b of visibleBssids()) if (sel.ssid == null || ssidLabel(bss[b]) === sel.ssid) n.set(bss[b].band, (n.get(bss[b].band) ?? 0) + 1);
+  for (const b of visibleBssids()) if (sel.ssid == null || ssidKey(bss[b]) === sel.ssid) n.set(bss[b].band, (n.get(bss[b].band) ?? 0) + 1);
   const pref: Band[] = ["5", "6", "2.4"]; // tie: the band clients usually end up on
   return pref.filter((b) => n.has(b)).sort((a, b) => n.get(b)! - n.get(a)! || pref.indexOf(a) - pref.indexOf(b));
 }
@@ -250,8 +251,8 @@ const checksTime = (p: SurveyPoint) => new Date(p.checksT ?? p.t).toLocaleTimeSt
 const checkedTargets = () => [...new Set((project?.points ?? []).flatMap((p) => Object.keys(p.checks ?? {})))];
 
 function layerLabel(): string {
-  if (isCheck()) return targetLabel(checkTarget) || "no target";
-  const parts = [sel.ssid ?? "all SSIDs", sel.band && `${sel.band} GHz`, sel.ap && `AP ${apLabel(sel.ap)}`, sel.bssid];
+  if (isCheck()) return targetLabel(checkTarget) || tl("no target");
+  const parts = [sel.ssid == null ? tl("all SSIDs") : showSsidKey(sel.ssid), sel.band && `${sel.band} GHz`, sel.ap && `AP ${apLabel(sel.ap)}`, sel.bssid];
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -294,7 +295,7 @@ const onFreq = (mhz: number) => Object.values(project?.bss ?? {}).find((b) => b.
 
 /** Point value as shown on the map / in the list. */
 function fmt(v: number): string {
-  if (v === Infinity) return "no answer";
+  if (v === Infinity) return tl("no answer");
   return metric === "channel" ? String(onFreq(v)?.channel ?? v) : String(Math.round(v));
 }
 
@@ -355,7 +356,7 @@ async function autosave() {
     saveErr = "";
   } catch (e) {
     saveErr = String(e);
-    host.status(`Survey autosave failed: ${e}. Use Save… to keep your data.`);
+    host.status(tl("Survey autosave failed: {e}. Use Save… to keep your data.", { e: String(e) }));
   }
   renderSaved();
 }
@@ -364,7 +365,7 @@ function renderSaved() {
   const el = $("sv-saved");
   el.classList.toggle("err", !!saveErr);
   el.title = saveErr;
-  el.textContent = !project ? "" : saveErr ? "Autosave failed — use Save… to keep your data" : savedAt ? `Autosaved ${new Date(savedAt).toLocaleTimeString()}` : "";
+  el.textContent = !project ? "" : saveErr ? tl("Autosave failed — use Save… to keep your data") : savedAt ? tl("Autosaved {time}", { time: new Date(savedAt).toLocaleTimeString() }) : "";
 }
 
 // ───────────────────────── undo ─────────────────────────
@@ -383,12 +384,12 @@ function undoLast() {
   u.undo();
   autosave();
   render();
-  host.status(`Undone: ${u.label}`);
+  host.status(tl("Undone: {what}", { what: u.label }));
 }
 
 function showToast(label: string) {
   const el = $("sv-toast");
-  el.innerHTML = `<span>${esc(label)}</span><button data-undo title="Undo (⌘Z / Ctrl+Z)">Undo</button>`;
+  el.innerHTML = `<span>${esc(label)}</span><button data-undo title="${tl("Undo (⌘Z / Ctrl+Z)")}">${tl("Undo")}</button>`;
   el.hidden = false;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(hideToast, TOAST_MS);
@@ -420,20 +421,20 @@ function loadProject(p: SurveyProject) {
 async function confirmReplace(what: string): Promise<boolean> {
   const n = project?.points.length ?? 0;
   if (!n) return true;
-  return api.ask(`${what}? It replaces “${project!.name}” and its ${n} point${n === 1 ? "" : "s"} (also in the autosave). Save… first to keep a copy; you can also Undo right after.`);
+  return api.ask(`${what} ${tl(n === 1 ? "It replaces “{name}” and its {n} point (also in the autosave). Save… first to keep a copy; you can also Undo right after." : "It replaces “{name}” and its {n} points (also in the autosave). Save… first to keep a copy; you can also Undo right after.", { name: project!.name, n })}`);
 }
 
 /** Swap in another survey, keeping the old one one Undo away. */
 function replaceProject(next: SurveyProject) {
   const prev = project;
   loadProject(next);
-  if (prev?.points.length) pushUndo(`Replaced “${prev.name}”`, () => loadProject(prev));
+  if (prev?.points.length) pushUndo(tl("Replaced “{name}”", { name: prev.name }), () => loadProject(prev));
   autosave();
 }
 
 function parseProject(text: string): SurveyProject {
   const p = JSON.parse(text) as SurveyProject;
-  if (p?.kind !== "survey" || !p.image || !Array.isArray(p.points)) throw new Error("not a WiFiSight survey file");
+  if (p?.kind !== "survey" || !p.image || !Array.isArray(p.points)) throw new Error(tl("not a WiFiSight survey file"));
   return p;
 }
 
@@ -486,7 +487,7 @@ export function onSnapshot(s: Snapshot) {
 function pointDone(pt: SurveyPoint, problem = "") {
   measuring = null;
   if (problem) stalled = { id: pt.id, msg: problem, checks: true };
-  host.status(`Point ${project!.points.indexOf(pt) + 1}: ${Object.keys(pt.rssi).length} BSS`);
+  host.status(tl("Point {no}: {n} BSS", { no: project!.points.indexOf(pt) + 1, n: Object.keys(pt.rssi).length }));
   beep();
   autosave();
   render();
@@ -494,7 +495,7 @@ function pointDone(pt: SurveyPoint, problem = "") {
 
 /** Latency and loss at a point whose scans are done. Scanning stops meanwhile, whatever happens to the point. */
 async function runChecks(m: NonNullable<typeof measuring>, pt: SurveyPoint) {
-  m.checking = "Waiting for the radio to finish scanning";
+  m.checking = tl("Waiting for the radio to finish scanning");
   lastSnap = null; // Instant must not use it for the next spot, a while from now
   autosave(); // the scans count even if the checks are cancelled
   render();
@@ -506,7 +507,7 @@ async function runChecks(m: NonNullable<typeof measuring>, pt: SurveyPoint) {
   try {
     await Promise.race([hold.ready, gone]);
     if (measuring !== m) return;
-    m.checking = "Measuring latency and loss";
+    m.checking = tl("Measuring latency and loss");
     render();
     // Promise.all keeps the order of the list, not the one they answered in: the maps start with the first target
     const all = Promise.all(
@@ -556,7 +557,7 @@ export function onScanError(msg: string) {
   if (measuring.fails >= MAX_FAILS) {
     stalled = { id: measuring.id, msg };
     measuring = null;
-    host.status(`Point not measured: ${msg}`);
+    host.status(`${tl("Point not measured")}: ${msg}`);
   }
   render();
 }
@@ -587,7 +588,7 @@ function cancelMeasure() {
     if (selectedPoint === pt.id) selectedPoint = null;
     autosave();
   }
-  host.status(m.checking ? "Latency and loss not measured" : "Measuring cancelled");
+  host.status(tl(m.checking ? "Latency and loss not measured" : "Measuring cancelled"));
   render();
 }
 
@@ -600,7 +601,7 @@ function deletePoint(id: string) {
   if (measuring?.id === id) measuring = null;
   if (stalled?.id === id) stalled = null;
   if (selectedPoint === id) selectedPoint = null;
-  pushUndo(`Point #${i + 1} deleted`, () => project?.points.splice(i, 0, pt));
+  pushUndo(tl("Point #{no} deleted", { no: i + 1 }), () => project?.points.splice(i, 0, pt));
   autosave();
   render();
 }
@@ -646,26 +647,26 @@ function renderStatus() {
     const done = scansPerPoint - measuring.left;
     const dots = Array.from({ length: scansPerPoint }, (_, i) => `<i class="${i < done ? "done" : ""}"></i>`).join("");
     const sub = measuring.checking
-      ? `${measuring.checking} — stay on the spot`
+      ? `${measuring.checking} — ${tl("stay on the spot")}`
       : !host.running()
-        ? "Scanning is paused"
+        ? tl("Scanning is paused")
         : measuring.err
-          ? `Scan failed: ${measuring.err} — retrying (${measuring.fails}/${MAX_FAILS})`
+          ? tl("Scan failed: {err} — retrying ({n}/{max})", { err: measuring.err, n: measuring.fails, max: MAX_FAILS })
           : measuring.skip
-            ? "Waiting for the scan in progress to finish…"
-            : `Scan ${Math.min(done + 1, scansPerPoint)} of ${scansPerPoint} — stay on the spot`;
+            ? tl("Waiting for the scan in progress to finish…")
+            : `${tl("Scan {n} of {all}", { n: Math.min(done + 1, scansPerPoint), all: scansPerPoint })} — ${tl("stay on the spot")}`;
     err = !!measuring.err;
     html =
-      `<span class="dots" aria-hidden="true">${dots}</span><span class="msg">Measuring point #${no(measuring.id)}<small>${esc(sub)}</small></span>` +
-      `<span class="btns">${host.running() || measuring.checking ? "" : `<button data-st="resume" class="primary">Resume</button>`}<button data-st="cancel" title="Cancel (Esc)">Cancel</button></span>`;
+      `<span class="dots" aria-hidden="true">${dots}</span><span class="msg">${tl("Measuring point #{no}", { no: no(measuring.id) })}<small>${esc(sub)}</small></span>` +
+      `<span class="btns">${host.running() || measuring.checking ? "" : `<button data-st="resume" class="primary">${tl("Resume")}</button>`}<button data-st="cancel" title="${tl("Cancel (Esc)")}">${tl("Cancel")}</button></span>`;
   } else if (stalled) {
     err = true;
     html =
-      `<span class="msg">Point #${no(stalled.id)} ${stalled.checks ? "has no result for some checks" : "not measured"}<small>${esc(stalled.msg)}</small></span>` +
-      `<span class="btns"><button data-st="retry" class="primary">Retry</button>${stalled.checks ? `<button data-st="keep" title="Keep the point as it is (Esc)">Keep</button>` : `<button data-st="discard" title="Delete this point (Undo brings it back)">Delete</button>`}</span>`;
+      `<span class="msg">${tl(stalled.checks ? "Point #{no} has no result for some checks" : "Point #{no} not measured", { no: no(stalled.id) })}<small>${esc(stalled.msg)}</small></span>` +
+      `<span class="btns"><button data-st="retry" class="primary">${tl("Retry")}</button>${stalled.checks ? `<button data-st="keep" title="${tl("Keep the point as it is (Esc)")}">${tl("Keep")}</button>` : `<button data-st="discard" title="${tl("Delete this point (Undo brings it back)")}">${tl("Delete")}</button>`}</span>`;
   } else if (calib) {
-    const step = !calib.a ? "Click the first of two points with a known distance" : !calib.b ? "Click the second point" : "Enter the real distance in the sidebar";
-    html = `<span class="msg">Set scale<small>${step}</small></span><span class="btns"><button data-st="calib-cancel" title="Cancel (Esc)">Cancel</button></span>`;
+    const step = tl(!calib.a ? "Click the first of two points with a known distance" : !calib.b ? "Click the second point" : "Enter the real distance in the sidebar");
+    html = `<span class="msg">${tl("Set scale")}<small>${step}</small></span><span class="btns"><button data-st="calib-cancel" title="${tl("Cancel (Esc)")}">${tl("Cancel")}</button></span>`;
   }
   el.hidden = !html;
   el.classList.toggle("err", err);
@@ -935,7 +936,7 @@ function legend(ctx: CanvasRenderingContext2D, ch: number, v: typeof view, k: nu
   const pad = 6 * k,
     sw = 10 * k,
     lh = 15 * k;
-  const title = `${m.label}${m.unit ? ` (${m.unit})` : ""} · ${layerLabel()}`;
+  const title = `${tl(m.label)}${m.unit ? ` (${m.unit})` : ""} · ${layerLabel()}`;
   // ponytail: channel key is one row; wrap it if surveys show more than ~12 channels
   const keys =
     metric === "channel"
@@ -1011,7 +1012,7 @@ async function exportPng() {
   ctx.textAlign = "right";
   halo(ctx, `${project.name} · ${new Date().toLocaleDateString()}`, w - 10 * k, h + band - 12 * k, k);
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, "image/png"));
-  if (!blob) return host.status("PNG export failed");
+  if (!blob) return host.status(tl("PNG export failed"));
   const tag = (isCheck() ? [metric, checkTarget] : [metric, sel.ssid, sel.band, sel.ap && apLabel(sel.ap), sel.bssid])
     .filter(Boolean)
     .join("-")
@@ -1044,20 +1045,20 @@ function renderSide() {
     $("sv-target"),
     checkedTargets()
       .map((t) => `<option value="${esc(t)}"${t === checkTarget ? " selected" : ""}>${esc(targetLabel(t))}</option>`)
-      .join("") || `<option value="">Not measured yet</option>`,
+      .join("") || `<option value="">${tl("Not measured yet")}</option>`,
   );
   renderScale();
   $<HTMLInputElement>("sv-checks").disabled = !host.checkTargets().length;
   for (const id of ["sv-save", "sv-export", "sv-scale-set"]) $<HTMLButtonElement>(id).disabled = !project;
   renderSaved();
   const secs = Math.round((scansPerPoint * host.intervalMs()) / 1000);
-  $("sv-eta").textContent = instant ? "instant" : `≈ ${secs} s / point`;
+  $("sv-eta").textContent = instant ? tl("instant") : tl("≈ {n} s / point", { n: secs });
   $("sv-aps-n").textContent = $("sv-points-n").textContent = "";
   if (!project) {
-    ssidSel.innerHTML = `<option value="">All SSIDs</option>`;
+    ssidSel.innerHTML = `<option value="">${tl("All SSIDs")}</option>`;
     $("sv-bssid-row").hidden = true;
     aps.innerHTML = "";
-    pts.innerHTML = `<li class="sv-none">Open a floor plan to start.</li>`;
+    pts.innerHTML = `<li class="sv-none">${tl("Open a floor plan to start.")}</li>`;
     return;
   }
   const bss = project.bss;
@@ -1065,24 +1066,24 @@ function renderSide() {
   // SSIDs with how many APs carry them, so the busy ones stand out
   const apsPer = new Map<string, Set<string>>();
   for (const b of visibleBssids()) {
-    const s = ssidLabel(bss[b]);
+    const s = ssidKey(bss[b]);
     if (!apsPer.has(s)) apsPer.set(s, new Set());
     apsPer.get(s)!.add(apKey(b, bss[b].apName));
   }
   if (sel.ssid != null && !apsPer.has(sel.ssid)) apsPer.set(sel.ssid, new Set()); // keep the pick visible while the filter hides it
   ssidSel.innerHTML =
-    opt("", "All SSIDs", sel.ssid == null) +
+    opt("", tl("All SSIDs"), sel.ssid == null) +
     [...apsPer.keys()]
       .sort()
-      .map((s) => opt(s, `${s} (${apsPer.get(s)!.size} AP)`, s === sel.ssid))
+      .map((s) => opt(s, `${showSsidKey(s)} (${apsPer.get(s)!.size} AP)`, s === sel.ssid))
       .join("");
   // BSSIDs only for the picked AP: hundreds of rows otherwise
   const apBssids = sel.ap == null ? [] : scopeBssids().filter((b) => apKey(b, bss[b].apName) === sel.ap).sort();
   $("sv-bssid-row").hidden = apBssids.length < 2;
   bssidSel.innerHTML =
-    opt("", "All BSSIDs of this AP", sel.bssid == null) + apBssids.map((b) => opt(b, `${b} · ${ssidLabel(bss[b])} · ch ${bss[b].channel}`, b === sel.bssid)).join("");
+    opt("", tl("All BSSIDs of this AP"), sel.bssid == null) + apBssids.map((b) => opt(b, `${b} · ${ssidLabel(bss[b])} · ch ${bss[b].channel}`, b === sel.bssid)).join("");
   const groups = apGroups(scopeBssids());
-  $("sv-ap-focus").innerHTML = sel.ap == null ? "" : `Map shows <b>${esc(apLabel(sel.ap))}</b> only <button data-unfocus>Show all</button>`;
+  $("sv-ap-focus").innerHTML = sel.ap == null ? "" : `${tl("Map shows <b>{ap}</b> only", { ap: esc(apLabel(sel.ap)) })} <button data-unfocus>${tl("Show all")}</button>`;
   $("sv-ap-focus").hidden = sel.ap == null;
 
   const cols = AP_COLS.filter((c) => !apView.hidden.includes(c.key));
@@ -1097,16 +1098,16 @@ function renderSide() {
   $("sv-aps-n").textContent = rows.length ? String(rows.length) : "";
   $("sv-points-n").textContent = project.points.length ? String(project.points.length) : "";
   const apHtml =
-    `<tr>${cols.map((c) => `<th data-sort="${c.key}" data-kbd tabindex="0" class="${c.num ? "num" : ""}" title="${esc(c.title ?? c.label)}">${c.label}${arrow(c.key)}</th>`).join("")}<th class="act"></th></tr>` +
+    `<tr>${cols.map((c) => `<th data-sort="${c.key}" data-kbd tabindex="0" class="${c.num ? "num" : ""}" title="${esc(tl(c.title ?? c.label))}">${tl(c.label)}${arrow(c.key)}</th>`).join("")}<th class="act"></th></tr>` +
     rows
       .map(
         (g) =>
           `<tr data-ap="${esc(g.key)}" data-kbd tabindex="0" class="${sel.ap === g.key ? "sel" : ""}">` +
           cols.map((c) => `<td class="${c.num ? "num" : ""}" title="${c.html(g).replace(/<[^>]+>/g, "")}">${c.html(g)}</td>`).join("") +
-          `<td>${project!.apPos?.[g.key] ? `<button data-unplace="${esc(g.key)}" title="Use the estimated position" aria-label="Use the estimated position">↺</button>` : ""}</td></tr>`,
+          `<td>${project!.apPos?.[g.key] ? `<button data-unplace="${esc(g.key)}" title="${tl("Use the estimated position")}" aria-label="${tl("Use the estimated position")}">↺</button>` : ""}</td></tr>`,
       )
       .join("") +
-    (rows.length ? "" : `<tr><td class="sv-none" colspan="${cols.length + 1}">No AP heard${sel.ssid != null || sel.band ? " for this SSID / band" : ""}.</td></tr>`);
+    (rows.length ? "" : `<tr><td class="sv-none" colspan="${cols.length + 1}">${tl(sel.ssid != null || sel.band ? "No AP heard for this SSID / band." : "No AP heard.")}</td></tr>`);
   keepFocus(aps, ["data-sort", "data-ap", "data-unplace"], () => (aps.innerHTML = apHtml));
 
   // each point's value for the current layer / metric, so weak spots can be found from the list
@@ -1117,25 +1118,25 @@ function renderSide() {
   const valHtml = (p: SurveyPoint) => {
     const v = pointValue(p, lb, radios);
     return noData(v)
-      ? `<span class="val none" title="${m.label}: no data">–</span>`
-      : `<span class="val" title="${m.label}"><i class="lvl" style="background:${valueColor(v)}"></i>${fmt(v)}${Number.isFinite(v) ? unit : ""}</span>`;
+      ? `<span class="val none" title="${tl(m.label)}: ${tl("no data")}">–</span>`
+      : `<span class="val" title="${tl(m.label)}"><i class="lvl" style="background:${valueColor(v)}"></i>${fmt(v)}${Number.isFinite(v) ? unit : ""}</span>`;
   };
   const ptHtml = project.points.length
     ? project.points
         .map((p, i) => {
           const [cls, status] =
             measuring?.id === p.id
-              ? ["busy", measuring.checking ? "Checking…" : `Measuring ${scansPerPoint - measuring.left}/${scansPerPoint}…`]
+              ? ["busy", measuring.checking ? tl("Checking…") : tl("Measuring {n}/{all}…", { n: scansPerPoint - measuring.left, all: scansPerPoint })]
               : stalled?.id === p.id && !stalled.checks
-                ? ["err", "Scan failed"]
+                ? ["err", tl("Scan failed")]
                 : p.scans
                   ? ["", `${isCheck() && p.checks ? checksTime(p) : new Date(p.t).toLocaleTimeString()} · ${Object.keys(p.rssi).length} BSS`]
-                  : ["muted", "Not measured"];
+                  : ["muted", tl("Not measured")];
           return `<li data-point="${esc(p.id)}" data-kbd tabindex="0" class="${p.id === selectedPoint ? "sel" : ""}"><span class="no">${i + 1}</span>${valHtml(p)}<span class="st ${cls}">${status}</span>
-        <button data-remeasure="${esc(p.id)}" title="Measure again (R)" aria-label="Measure point ${i + 1} again">↻</button><button data-del="${esc(p.id)}" title="Delete (Del)" aria-label="Delete point ${i + 1}">×</button></li>`;
+        <button data-remeasure="${esc(p.id)}" title="${tl("Measure again (R)")}" aria-label="${tl("Measure point {no} again", { no: i + 1 })}">↻</button><button data-del="${esc(p.id)}" title="${tl("Delete (Del)")}" aria-label="${tl("Delete point {no}", { no: i + 1 })}">×</button></li>`;
         })
         .join("")
-    : `<li class="sv-none">Click the map where you stand to measure the first point.</li>`;
+    : `<li class="sv-none">${tl("Click the map where you stand to measure the first point.")}</li>`;
   keepFocus(pts, ["data-point", "data-remeasure", "data-del"], () => (pts.innerHTML = ptHtml));
   if (selectedPoint) pts.querySelector(`li[data-point="${CSS.escape(selectedPoint)}"]`)?.scrollIntoView({ block: "nearest" });
 }
@@ -1145,9 +1146,9 @@ function renderScale() {
   const diagM = project?.mPerPx ? Math.hypot(project.imageW, project.imageH) * project.mPerPx : 0;
   $("sv-mask-v").textContent = diagM ? `${(mask * diagM).toFixed(1)} m` : `${Math.round(mask * 100)}%`;
   $("sv-scale-text").textContent = !project?.mPerPx
-    ? "not set"
+    ? tl("not set")
     : `${(project.imageW * project.mPerPx).toFixed(1)} × ${(project.imageH * project.mPerPx).toFixed(1)} m`;
-  $("sv-scale-set").textContent = calib ? "Cancel" : "Set…";
+  $("sv-scale-set").textContent = tl(calib ? "Cancel" : "Set…");
   $("sv-scale-input").hidden = !calib?.b;
 }
 
@@ -1174,8 +1175,8 @@ function tooltip(h: { point?: SurveyPoint; marker?: ApGroup }): string {
   const bss = project!.bss;
   if (h.marker) {
     const g = h.marker;
-    const how = project!.apPos?.[g.key] ? "placed" : "estimated position — drag to place";
-    return `<b>${esc(g.label)}</b> (${how})<br>${esc(g.ssids.join(", "))} · ch ${esc(g.channels.join(","))}<br>best ${esc(String(g.best))} dBm at ${g.heard} point(s)`;
+    const how = project!.apPos?.[g.key] ? tl("placed") : tl("estimated position — drag to place");
+    return `<b>${esc(g.label)}</b> (${how})<br>${esc(g.ssids.join(", "))} · ch ${esc(g.channels.join(","))}<br>${tl("best {dbm} dBm at {n} point(s)", { dbm: g.best, n: g.heard })}`;
   }
   const p = h.point!;
   const set = new Set(layerBssids());
@@ -1187,8 +1188,8 @@ function tooltip(h: { point?: SurveyPoint; marker?: ApGroup }): string {
       const n = p.noise?.[b];
       return esc(`${v} dBm${n != null ? ` (SNR ${v - n})` : ""} · ${ssidLabel(bss[b])} · ch${bss[b].channel} · ${b}`);
     });
-  const checks = Object.entries(p.checks ?? {}).map(([t, c]) => esc(`${t}: ${fmtMs(c.ms)}, ${Math.round(c.loss * 100)}% lost${p.checksT === p.t ? "" : ` (${checksTime(p)})`}`));
-  return `<b>Point #${project!.points.indexOf(p) + 1}</b> <small>drag to move</small><br>${[...(top.length ? top : ["nothing heard"]), ...checks].join("<br>")}`;
+  const checks = Object.entries(p.checks ?? {}).map(([t, c]) => esc(`${t}: ${fmtMs(c.ms)}, ${tl("{n}% lost", { n: Math.round(c.loss * 100) })}${p.checksT === p.t ? "" : ` (${checksTime(p)})`}`));
+  return `<b>${tl("Point #{no}", { no: project!.points.indexOf(p) + 1 })}</b> <small>${tl("drag to move")}</small><br>${[...(top.length ? top : [tl("nothing heard")]), ...checks].join("<br>")}`;
 }
 
 async function readFile(input: HTMLInputElement, as: "text" | "dataURL"): Promise<string | null> {
@@ -1246,10 +1247,10 @@ function clickAt(ox: number, oy: number) {
     if (!inside || calib.b) return;
     if (!calib.a) {
       calib.a = { x, y };
-      host.status("Scale: click the second point");
+      host.status(tl("Scale: click the second point"));
     } else {
       calib.b = { x, y };
-      host.status("Scale: enter the real distance between the two points");
+      host.status(tl("Scale: enter the real distance between the two points"));
     }
     render();
     if (calib.b) $<HTMLInputElement>("sv-scale-m").focus();
@@ -1267,13 +1268,13 @@ function clickAt(ox: number, oy: number) {
   }
   if (!inside) return;
   if (measuring) {
-    host.status("Still measuring the previous point — wait for it or press Esc to cancel");
+    host.status(tl("Still measuring the previous point — wait for it or press Esc to cancel"));
     flashStatus();
     return;
   }
   const pt: SurveyPoint = { id: crypto.randomUUID(), x, y, t: Date.now(), scans: 0, rssi: {} };
   project.points.push(pt);
-  pushUndo(`Point #${project.points.length} added`, () => {
+  pushUndo(tl("Point #{no} added", { no: project.points.length }), () => {
     if (!project) return;
     project.points = project.points.filter((p) => p !== pt);
     if (measuring?.id === pt.id) measuring = null;
@@ -1299,12 +1300,12 @@ function applyScale() {
   const m = Number(input.value);
   if (!project || !calib?.a || !calib.b) return;
   const px = Math.hypot((calib.b.x - calib.a.x) * project.imageW, (calib.b.y - calib.a.y) * project.imageH);
-  input.setCustomValidity(!(m > 0) ? "Enter a distance greater than 0" : px < 1 ? "The two points are too close together" : "");
+  input.setCustomValidity(!(m > 0) ? tl("Enter a distance greater than 0") : px < 1 ? tl("The two points are too close together") : "");
   if (!input.reportValidity()) return;
   const prev = project.mPerPx; // undefined = no scale yet
   project.mPerPx = m / px;
   calib = null;
-  pushUndo(`Scale set: ${m} m`, () => project && (project.mPerPx = prev));
+  pushUndo(tl("Scale set: {m} m", { m }), () => project && (project.mPerPx = prev));
   autosave();
   render();
 }
@@ -1372,10 +1373,10 @@ function bindCanvas() {
     if (d.kind === "point" && d.from) {
       const pt = project?.points.find((q) => q.id === d.id);
       const from = d.from;
-      if (pt) pushUndo(`Point #${project!.points.indexOf(pt) + 1} moved`, () => Object.assign(pt, from));
+      if (pt) pushUndo(tl("Point #{no} moved", { no: project!.points.indexOf(pt) + 1 }), () => Object.assign(pt, from));
     } else if (d.kind === "ap") {
       const from = d.from;
-      pushUndo(from ? "AP moved" : "AP placed", () => {
+      pushUndo(tl(from ? "AP moved" : "AP placed"), () => {
         if (!project?.apPos) return;
         if (from) project.apPos[d.id] = from;
         else delete project.apPos[d.id];
@@ -1536,7 +1537,7 @@ function bindSidebar() {
   $("sv-scale-set").onclick = () => {
     if (!project) return;
     calib = calib ? null : {};
-    host.status(calib ? "Scale: click the first of two points with a known distance" : "");
+    host.status(calib ? tl("Scale: click the first of two points with a known distance") : "");
     render();
   };
   $("sv-scale-ok").onclick = applyScale;
@@ -1585,7 +1586,7 @@ function bindApList() {
       const k = t.dataset.unplace;
       const was = project.apPos[k];
       delete project.apPos[k];
-      pushUndo("AP back to its estimated position", () => project && ((project.apPos ??= {})[k] = was));
+      pushUndo(tl("AP back to its estimated position"), () => project && ((project.apPos ??= {})[k] = was));
       autosave();
       return render();
     }
@@ -1603,7 +1604,7 @@ function bindPoints() {
     const pt = (id?: string) => project?.points.find((p) => p.id === id);
     if (t.dataset.del) return deletePoint(t.dataset.del);
     if (t.dataset.remeasure) {
-      if (measuring) return host.status("Still measuring the previous point — wait for it or press Esc to cancel");
+      if (measuring) return host.status(tl("Still measuring the previous point — wait for it or press Esc to cancel"));
       const p = pt(t.dataset.remeasure);
       if (p) measure(p);
       return;
@@ -1686,10 +1687,10 @@ function bindFiles() {
     const name = input.files?.[0]?.name.replace(/\.[^.]+$/, "") ?? "survey";
     const url = await readFile(input, "dataURL");
     if (!url) return;
-    if (!(await confirmReplace("Start a new survey"))) return;
+    if (!(await confirmReplace(tl("Start a new survey?")))) return;
     const im = new Image();
     im.onload = () => replaceProject({ app: "wifisight", kind: "survey", version: 1, name, image: url, imageW: im.naturalWidth, imageH: im.naturalHeight, bss: {}, points: [] });
-    im.onerror = () => host.status("Could not load that image (use PNG / JPEG)");
+    im.onerror = () => host.status(tl("Could not load that image (use PNG / JPEG)"));
     im.src = url;
   };
   $<HTMLInputElement>("sv-file-proj").onchange = async (e) => {
@@ -1697,10 +1698,10 @@ function bindFiles() {
       const text = await readFile(e.target as HTMLInputElement, "text");
       if (!text) return;
       const next = parseProject(text);
-      if (!(await confirmReplace(`Open “${next.name}”`))) return;
+      if (!(await confirmReplace(tl("Open “{name}”?", { name: next.name })))) return;
       replaceProject(next);
     } catch (err) {
-      host.status(`Could not open that file: ${err instanceof SyntaxError ? "not valid JSON" : String(err).replace(/^Error: /, "")}`);
+      host.status(`${tl("Could not open that file")}: ${err instanceof SyntaxError ? tl("not valid JSON") : String(err).replace(/^Error: /, "")}`);
     }
   };
   $("sv-save").onclick = async () => {

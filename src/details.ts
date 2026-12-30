@@ -1,3 +1,4 @@
+import { tl, type Key } from "./i18n";
 import type { Track } from "./types";
 import { esc, fmtAgo, fmtRate, isDfs, vendorHtml } from "./util";
 
@@ -10,7 +11,9 @@ const RCOI: [string, string][] = [
 /** Values are escaped; `{ html }` passes markup through (built from escaped parts by the caller). */
 type Val = string | number | null | undefined | { html: string };
 
-function kv(rows: [string, Val][]): string {
+const kv = (rows: [Key, Val][]) => dl(rows.map(([k, v]) => [tl(k), v]));
+
+function dl(rows: [string, Val][]): string {
   return (
     `<dl class="kv">` +
     rows
@@ -25,7 +28,7 @@ function chip(label: string, on: boolean, title = ""): string {
   return `<span class="chip${on ? " on" : ""}" title="${esc(title)}">${label}</span>`;
 }
 
-const ACTIONS = `<div class="d-actions"><button data-act="copy">Copy text</button><button data-act="json">Export JSON…</button><button data-act="close" title="Close (Esc)" aria-label="Close details">×</button></div>`;
+const actions = () => `<div class="d-actions"><button data-act="copy">${tl("Copy text")}</button><button data-act="json">${tl("Export JSON…")}</button><button data-act="close" title="${tl("Close (Esc)")}" aria-label="${tl("Close details")}">×</button></div>`;
 
 export function renderDetails(el: HTMLElement, t: Track) {
   // Don't wipe a text selection the user is making/copying; resumes once it's cleared.
@@ -42,26 +45,26 @@ export function renderDetails(el: HTMLElement, t: Track) {
     })
     .join("<br>");
 
-  el.innerHTML = ACTIONS + `
-    <h2>${b.hidden ? '<span class="hidden-ssid">(hidden SSID)</span>' : esc(b.ssid)}${b.connected ? ` <span class="conn">● connected${t.mlo ? " via MLO" : ""}</span>` : ""}</h2>
-    <div class="sub">${b.bssid}${b.vendor ? " · " + vendorHtml(b.vendor, false) : ""}${b.locallyAdministered ? " · locally administered" : ""}${b.apName ? " · " + esc(b.apName) : ""}${b.model ? " · " + esc(b.model) : ""}</div>
+  el.innerHTML = actions() + `
+    <h2>${b.hidden ? `<span class="hidden-ssid">${tl("(hidden SSID)")}</span>` : esc(b.ssid)}${b.connected ? ` <span class="conn">● ${tl(t.mlo ? "connected via MLO" : "connected")}</span>` : ""}</h2>
+    <div class="sub">${b.bssid}${b.vendor ? " · " + vendorHtml(b.vendor, false) : ""}${b.locallyAdministered ? " · " + tl("locally administered") : ""}${b.apName ? " · " + esc(b.apName) : ""}${b.model ? " · " + esc(b.model) : ""}</div>
 
-    <h3>Radio</h3>
+    <h3>${tl("Radio")}</h3>
     ${kv([
       ["Band / Channel", `${b.band} GHz · ch ${b.channel}${isDfs(b) ? " (DFS)" : ""}`],
-      ["Width", `${b.widthMhz} MHz · center ch ${b.centerChannel} (${b.centerFreqMhz} MHz)`],
+      ["Width", `${b.widthMhz} MHz · ${tl("center ch {ch} ({mhz} MHz)", { ch: b.centerChannel, mhz: b.centerFreqMhz })}`],
       ["Occupies", `${b.freqLowMhz}–${b.freqHighMhz} MHz`],
-      ["Signal", `${b.rssiDbm} dBm  (min ${t.minRssi} / max ${t.maxRssi})`],
+      ["Signal", `${b.rssiDbm} dBm  (${tl("min {min} / max {max}", { min: t.minRssi, max: t.maxRssi })})`],
       ["Noise / SNR", b.noiseDbm != null ? `${b.noiseDbm} dBm / ${b.snrDb} dB` : null],
       ["TX power (TPC)", b.txPowerDbm != null ? `${b.txPowerDbm} dBm` : null],
       ["MLO", b.mld ? `AP MLD ${b.mld}${b.mldLinkId != null ? ` · link ${b.mldLinkId}` : ""}` : null],
       ["BSS Color", b.bssColor],
       ["Country", b.country],
       ["Beacon interval", b.beaconIntervalTu != null ? `${b.beaconIntervalTu} TU` : null],
-      ["First / last seen", `${fmtAgo(now - t.firstSeen)} ago / ${fmtAgo(now - t.lastSeen)} ago`],
+      ["First / last seen", tl("{first} ago / {last} ago", { first: fmtAgo(now - t.firstSeen), last: fmtAgo(now - t.lastSeen) })],
     ])}
 
-    <h3>Capabilities</h3>
+    <h3>${tl("Capabilities")}</h3>
     ${kv([
       ["Generation", b.generation],
       ["PHY", b.phyModes.join(" / ")],
@@ -85,9 +88,9 @@ export function renderDetails(el: HTMLElement, t: Track) {
       ${chip("TWT req", f.twtRequired)}
     </div>
 
-    <h3>Security</h3>
+    <h3>${tl("Security")}</h3>
     ${kv([
-      ["Mode", s.label],
+      ["Mode|security", s.label],
       ["AKM", s.akms.join(", ")],
       ["Pairwise", s.pairwise.join(", ")],
       ["Group", s.group],
@@ -98,7 +101,7 @@ export function renderDetails(el: HTMLElement, t: Track) {
 
     ${
       b.bssLoad
-        ? `<h3>BSS Load</h3>${kv([
+        ? `<h3>${tl("BSS Load")}</h3>${kv([
             ["Clients", b.bssLoad.stationCount],
             ["Channel utilization", `${b.bssLoad.channelUtilizationPct.toFixed(1)} %`],
             ["Admission capacity", b.bssLoad.availableAdmissionCapacity],
@@ -106,17 +109,17 @@ export function renderDetails(el: HTMLElement, t: Track) {
         : ""
     }
 
-    <h3>Information Elements (${b.ies.length})</h3>
+    <h3>${tl("Information Elements")} (${b.ies.length})</h3>
     ${b.ies
       .map(
         (ie) => `<details class="ie" open><summary><span class="id">${ie.id}${ie.extId != null ? "/" + ie.extId : ""}</span><span>${esc(
           ie.name,
         )}</span><span class="len">${ie.length} B</span></summary><div class="body">${
-          ie.fields.length ? kv(ie.fields.map((x) => [x.name, x.value])) : ""
+          ie.fields.length ? dl(ie.fields.map((x) => [x.name, x.value])) : ""
         }<pre>${ie.hex.replace(/(..)/g, "$1 ").trim()}</pre></div></details>`,
       )
       .join("")}
-    ${b.ies.length === 0 ? `<div style="color:var(--fg-3)">No IE data from the OS for this BSS.</div>` : ""}
+    ${b.ies.length === 0 ? `<div style="color:var(--fg-3)">${tl("No IE data from the OS for this BSS.")}</div>` : ""}
   `;
 }
 

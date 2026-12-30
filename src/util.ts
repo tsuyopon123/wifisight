@@ -1,3 +1,4 @@
+import { tl, type Key } from "./i18n.ts";
 import type { BssInfo, Track } from "./types";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -102,9 +103,16 @@ export function signalColor(rssi: number): string {
   return cssVar(CLASS_VARS[i < 0 ? 4 : i]);
 }
 
+/** The SSID as shown; to compare or save, use ssidKey. */
 export function ssidLabel(b: BssInfo): string {
-  return b.hidden ? "(hidden)" : b.ssid;
+  return b.hidden ? tl("(hidden)") : b.ssid;
 }
+
+export const HIDDEN = "(hidden)";
+/** The SSID as it is compared, whatever the UI language: hidden ones count as one. */
+export const ssidKey = (b: BssInfo) => (b.hidden ? HIDDEN : b.ssid);
+/** An ssidKey as shown. */
+export const showSsidKey = (key: string) => (key === HIDDEN ? tl(HIDDEN) : key);
 
 export function fmtRate(r: number | null): string {
   if (r == null) return "";
@@ -113,9 +121,9 @@ export function fmtRate(r: number | null): string {
 
 export function fmtAgo(ms: number): string {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return tl("{s}s", { s });
   const m = Math.floor(s / 60);
-  return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  return tl("{m}m{s}s", { m, s: String(s % 60).padStart(2, "0") });
 }
 
 export function isDfs(b: BssInfo): boolean {
@@ -204,7 +212,7 @@ function matchTerm(b: BssInfo, term: string): boolean {
 }
 
 // How the vendor was derived (suffix set by wifi-core) → shown as a tag, like DFS in the Ch column.
-const VENDOR_SRC: [RegExp, string, string][] = [
+const VENDOR_SRC: [RegExp, Key, Key][] = [
   [/ \(IE\)$/, "IE", "From a vendor-specific IE in the beacon"],
   [/ \(WPS\)$/, "WPS", "From the WPS Manufacturer attribute"],
   [/ \?$/, "guess", "OUI with the locally-administered bit cleared (heuristic)"],
@@ -212,8 +220,8 @@ const VENDOR_SRC: [RegExp, string, string][] = [
 ];
 
 export function vendorHtml(v: string | null, local: boolean): string {
-  if (!v) return local ? "(local)" : "";
+  if (!v) return local ? tl("(local)") : "";
   for (const [re, tag, title] of VENDOR_SRC)
-    if (re.test(v)) return `${esc(v.replace(re, ""))}<span class="tag r" title="${title}">${tag}</span>`;
+    if (re.test(v)) return `${esc(v.replace(re, ""))}<span class="tag r" title="${tl(title)}">${tl(tag)}</span>`;
   return esc(v);
 }

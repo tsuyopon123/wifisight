@@ -6,6 +6,7 @@ import { launch, sleep } from "./harness.mjs";
 const BSSID = "aa:bb:cc:dd:ee:01";
 
 const MOCK = `(() => {
+  localStorage.setItem("wifisight.lang", "en"); // whatever the OS speaks
   const m = (window.__mock = { rssi: { en0: -50, en1: -50 }, fail: false, failN: { en0: 0, en1: 0 }, delay: 300, autosave: null, scans: 0, errors: 0, extra: 0, over: {}, skew: 0, stale: false, load: null, connected: false,
     link: { bssid: "${BSSID}", ssid: "event-net", rssiDbm: -70, txMbps: 866.7, rxMbps: null, mcs: 11, nss: 2 } });
   const bss = (rssi) => ({ bssid: "${BSSID}", ssid: "event-net", hidden: false, vendor: null, locallyAdministered: false, apName: "hall-1", model: null,
@@ -479,6 +480,17 @@ try {
     await ev(`window.__mock.connected = false`);
   }
 
+  // ───────── language ─────────
+  {
+    const pick = (v) => ev(`(() => { const s = document.getElementById("sel-lang"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    const seen = () => ev(`[document.documentElement.lang, document.getElementById("btn-run").textContent, document.querySelector('#bss-table [data-sort="rssi"]').textContent.replace(/[▲▼]/, ""), document.getElementById("filter").placeholder.slice(0, 6), document.getElementById("probe-status").textContent.slice(0, 5), document.getElementById("check-submit").textContent].join("|")`);
+    const en = await seen();
+    await pick("ja");
+    check("J1 Japanese, without a restart", await seen(), "ja|一時停止|RSSI|フィルター |外部の P|追加");
+    await pick("en");
+    check("J2 and back", [await seen(), en].join("\n"), [en, "en|Pause|Signal|Filter|Exter|Add"].join("\n"));
+  }
+
   // ───────── scanner: AP change log ─────────
   {
     const text = (id) => ev(`document.getElementById("${id}").textContent`);
@@ -547,6 +559,11 @@ try {
     for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "4", code: "Digit4", windowsVirtualKeyCode: 52, modifiers: 2 });
     await waitFor(`!document.getElementById("timeline").hidden && document.querySelector("#tl-problems tr[data-from]")`);
     check("T3 Ctrl+4 shows it, with the problem", await rows(), "1m00s|ping4 192.0.2.1 failed");
+    const pick = (v) => ev(`(() => { const s = document.getElementById("sel-lang"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    await pick("ja");
+    check("T3b in Japanese", await rows(), "1 分 00 秒|ping4 192.0.2.1 失敗");
+    await pick("en");
+    check("T3c and back", await rows(), "1m00s|ping4 192.0.2.1 failed");
     const shown = () => ev(`document.getElementById("tl-span").textContent`);
     const all = await shown();
     await ev(`document.querySelector("#tl-problems tr[data-from]").click()`);

@@ -99,6 +99,7 @@ function mock({ bss, rooms, planM }) {
     const ssidOffset = b.ssid === "OpenRoaming" ? -3 : 0; // keeps its spectrum label clear of TechConf on the same radio
     return Math.round(at1m[b.band] - 32 * Math.log10(d) - 9 * walls + jitter + ssidOffset + m.gain);
   }
+  localStorage.setItem("wifisight.lang", "en");
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 0,
     unregisterCallback() {},

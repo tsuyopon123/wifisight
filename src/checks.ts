@@ -1,5 +1,6 @@
 // Connectivity checks (ping / DNS / HTTP): targets, samples and their statistics (pure, no DOM).
 // Self-check: node src/checks.check.ts
+import { tl } from "./i18n.ts";
 import type { CheckResult } from "./types";
 
 /** One target per line; the syntax is parsed by the backend (crates/wifi-scan/src/net.rs). */
@@ -34,15 +35,15 @@ export const parseTargets = (text: string) =>
 export function makeTarget(kind: string, host: string, record: string, server: string): string {
   host = host.trim();
   server = server.trim().replace(/^@/, "");
-  if (!host) throw "Enter a target.";
-  if (/\s/.test(host + server)) throw "One target, no spaces.";
+  if (!host) throw tl("Enter a target.");
+  if (/\s/.test(host + server)) throw tl("One target, no spaces.");
   if (kind === "dns") return `dns ${host} ${record}` + (server && ` @${server}`);
   if (kind !== "http") return `${kind} ${host}`;
   if (!/^https?:\/\//i.test(host)) host = "http://" + host;
   try {
     return `http ${new URL(host).href}`; // the scheme in lower case, as the backend wants it
   } catch {
-    throw "Not a valid URL.";
+    throw tl("Not a valid URL.");
   }
 }
 
@@ -75,5 +76,5 @@ export const fmtMs = (v: number | null) => (v == null ? "–" : `${v < 10 ? v.to
 /** A failed call, without the "probe host: HTTP 400:" in front of the reason. */
 export const checkError = (e: unknown) => {
   const s = String(e).replace(/^Error: /, "");
-  return /: HTTP 404:/.test(s) ? "Update wifisight-cli on the probe." : s.replace(/^probe .*?: HTTP \d{3}: /, "");
+  return /: HTTP 404:/.test(s) ? tl("Update wifisight-cli on the probe.") : s.replace(/^probe .*?: HTTP \d{3}: /, "");
 };
