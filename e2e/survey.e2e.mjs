@@ -52,10 +52,14 @@ const MOCK = `(() => {
           const ms = args.target.startsWith("dns") || m.down ? null : 12;
           return { ok: ms != null, ms: ms == null ? [null] : Array.from({ length: args.count }, (_, i) => (i === 1 ? null : ms)), detail: ms == null ? "NXDOMAIN" : "10.0.0.1" };
         }
+        case "history_append": m.history = (m.history ?? "") + args.lines + "\\n"; return null;
+        case "history_read": m.reads = (m.reads ?? 0) + 1; return m.history ?? "";
+        case "history_clear": m.history = ""; return null;
+        case "save_text": m.saved = args.contents; return args.name;
         case "autosave_read": return m.autosave;
         case "autosave_write": m.autosave = args.contents; return null;
         default:
-          if (cmd.startsWith("plugin:dialog|")) return true;
+          if (cmd.startsWith("plugin:dialog|")) return "Yes";
           throw "unmocked command: " + cmd;
       }
     },
@@ -275,7 +279,7 @@ try {
     const text = (id) => ev(`document.getElementById("${id}").textContent`);
     const set = (id, v) => ev(`(() => { const i = document.getElementById("${id}"); typeof ${JSON.stringify(v)} === "boolean" ? (i.checked = ${JSON.stringify(v)}) : (i.value = ${JSON.stringify(v)}); i.dispatchEvent(new Event("change")); })()`);
     check("E1 off by default", await ev(`document.getElementById("st-checks").hidden`), true);
-    const tabShown = () => ev(`["main", "survey", "checks"].filter((id) => !document.getElementById(id).hidden).join()`);
+    const tabShown = () => ev(`["main", "survey", "checks", "timeline"].filter((id) => !document.getElementById(id).hidden).join()`);
     const key = async (k) => {
       for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: `Digit${k}`, windowsVirtualKeyCode: 48 + +k, modifiers: 2 });
       await sleep(100);
@@ -534,6 +538,97 @@ try {
     await ev(`window.__mock.stale = true; document.getElementById("btn-run").click(); document.getElementById("btn-run").click()`); // start over
     await minutes();
     check("C10 only cached results: says that it can't tell", await text("st-changes"), "No AP changes (not recording)");
+  }
+
+  // ───────── timeline ─────────
+  {
+    const rows = () => ev(`[...document.querySelectorAll("#tl-problems tbody tr")].map((tr) => [...tr.cells].slice(1).map((td) => td.textContent).join("|")).join("\\n")`);
+    const lines = () => ev(`(window.__mock.history ?? "").trim().split("\\n").map((l) => JSON.parse(l))`);
+    const recorded = await lines();
+    check("T1 the roam is recorded with the AP names of the time", recorded.filter((r) => r.k === "roam").map((r) => r.from + ">" + r.to).join(), "hall-1>aa:bb:cc:dd:ee:02");
+    check("T2 so are the signal, the checks, the AP changes and the switch of the interface", ["link", "check", "ap", "source"].every((k) => recorded.some((r) => r.k === k)), true);
+    // an outage behind the gateway 30 min ago, recorded before this start of the app
+    await ev(`(() => {
+      const m = window.__mock, t0 = Date.now() - 3000000, out = [];
+      for (let s = 0; s < 1800; s += 5) {
+        const t = t0 + s * 1000, bad = s >= 1200 && s < 1260;
+        out.push({ k: "link", t, rssi: -55, tx: 400, ap: "hall-1" }, { k: "check", t, target: "ping4 gateway", ms: 3 }, { k: "check", t, target: "ping4 192.0.2.1", ms: bad ? null : 12 });
+      }
+      m.history = out.map((r) => JSON.stringify(r)).join("\\n") + '\\n{"k":"li\\n';
+    })()`);
+    for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "4", code: "Digit4", windowsVirtualKeyCode: 52, modifiers: 2 });
+    await waitFor(`!document.getElementById("timeline").hidden && document.querySelector("#tl-problems tr[data-from]")`);
+    check("T3 Ctrl+4 shows it, with the problem and where to look", await rows(), "1m00s|ping4 192.0.2.1 failed|Upstream|gateway is fine");
+    const pick = (v) => ev(`(() => { const s = document.getElementById("sel-lang"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    await pick("ja");
+    check("T3b in Japanese, the reason too", await rows(), "1m00s|ping4 192.0.2.1 失敗|上流|gateway は正常");
+    await pick("en");
+    check("T3c and back", await rows(), "1m00s|ping4 192.0.2.1 failed|Upstream|gateway is fine");
+    const shown = () => ev(`document.getElementById("tl-span").textContent`);
+    const all = await shown();
+    await ev(`document.querySelector("#tl-problems tr[data-from]").click()`);
+    await sleep(100);
+    check("T4 a click on it zooms in", [(await shown()) !== all, await ev(`document.getElementById("tl-live").textContent`), (await rows()).includes("Upstream")].join(), "true,Reset zoom,true");
+    await ev(`document.getElementById("tl-live").click()`);
+    const box = await ev(`(({ left, top, width, height }) => ({ left, top, width, height }))(document.getElementById("tl-chart").getBoundingClientRect())`);
+    const y = box.top + box.height / 2;
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.left + 44 + (box.width - 58) * 0.4, y });
+    check("T5 the tooltip has the values", await ev(`["ping4 gateway: 3.0 ms", "hall-1: -55 dBm"].every((s) => document.getElementById("tl-tip").textContent.includes(s))`), true);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.left + 300, y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.left + 500, y, button: "left", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.left + 500, y, button: "left", buttons: 0, clickCount: 1 });
+    await sleep(100);
+    check("T6 a drag zooms in", await ev(`document.getElementById("tl-live").hidden + " " + document.getElementById("tl-box").hidden`), "false true");
+    const wheel = (deltaX, deltaY) => send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.left + 400, y, deltaX, deltaY }).then(() => sleep(100));
+    await ev(`document.getElementById("tl-live").click()`);
+    const full = await shown();
+    await wheel(0, -500);
+    const near = await shown();
+    await wheel(-200, 0);
+    check("T6b the wheel zooms in, and sideways it moves", [near !== full, (await shown()) !== near, (await shown()) !== full].join(), "true,true,true");
+    await ev(`document.getElementById("tl-prev").click()`);
+    await sleep(100);
+    check("T6c ‹ moves the zoom past the start of the range, and keeps it", await ev(`document.getElementById("tl-live").textContent`), "Reset zoom");
+    await wheel(0, 3000);
+    check("T6d zoomed out all the way: that range", await ev(`document.getElementById("tl-live").textContent + " " + document.getElementById("tl-out").disabled`), "Now true");
+    await ev(`document.getElementById("tl-in").click()`);
+    await sleep(100);
+    check("T6e the + button", await ev(`document.getElementById("tl-out").disabled`), false);
+    const frame = () => ev(`(({ left, right, top }) => ({ left, right, y: top + 16 }))(document.getElementById("tl-window").getBoundingClientRect())`);
+    const pull = async (x0, x1, y) => {
+      for (const [type, x, buttons] of [["mouseMoved", x0, 0], ["mousePressed", x0, 1], ["mouseMoved", x1, 1], ["mouseReleased", x1, 0]])
+        await send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" && !buttons ? "none" : "left", buttons, clickCount: 1 });
+      await sleep(100);
+    };
+    const f0 = await frame();
+    await pull((f0.left + f0.right) / 2, (f0.left + f0.right) / 2 + 60, f0.y);
+    const f1 = await frame();
+    check("T6f the frame in the strip moves", [f1.left - f0.left, f1.right - f0.right].map(Math.round).join(), "60,60");
+    await pull(f1.right - 2, f1.right - 102, f1.y);
+    const f2 = await frame();
+    check("T6g its end resizes it", [f2.left - f1.left, f2.right - f1.right].map((v) => Math.abs(v) < 4 ? 0 : Math.round(v / 10) * 10).join(), "0,-100");
+    await ev(`document.getElementById("tl-csv").click()`);
+    await waitFor("window.__mock.saved");
+    const csv = await ev("window.__mock.saved");
+    check("T7 CSV of what is shown", [csv.startsWith("time,kind,"), csv.includes("ping4 gateway,ok,3")].join(), "true,true");
+    for (let i = 0; i < 2; i++) await ev(`document.getElementById("tl-live").click()`).then(() => sleep(100)); // Reset zoom, Now
+    const reads = await ev("window.__mock.reads");
+    await ev(`document.getElementById("tl-prev").click()`);
+    await waitFor(`window.__mock.reads > ${reads}`);
+    await sleep(100);
+    check("T8 earlier: read again, and nothing there", await ev(`[document.getElementById("tl-empty").textContent.trim(), document.getElementById("tl-next").disabled].join()`), "Nothing recorded in this time.,false");
+    await ev(`document.getElementById("tl-clear").click()`);
+    await waitFor(`!window.__mock.history.includes("192.0.2.1")`);
+    check("T9 cleared, and back to now", await ev(`document.getElementById("tl-next").disabled`), true);
+    // no link from the start: on macOS that may only mean no location access
+    const setIface = (v) => ev(`(() => { const s = document.getElementById("sel-iface"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
+    await ev(`window.__mock.link = null`);
+    await sleep(1200);
+    await setIface("en1");
+    const t = await ev("Date.now()");
+    await sleep(11000);
+    check("T10 a link never seen isn't recorded as missing", (await lines()).filter((r) => r.k === "link" && r.t > t).length, 0);
+    await setIface("");
   }
 
   // ───────── Windows: a scan returns the list from before it, and the radio scans on for up to 8 s ─────────

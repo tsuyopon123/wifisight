@@ -1,6 +1,8 @@
 import * as api from "./api";
 import { ChartView, type Tab } from "./charts";
 import * as survey from "./survey";
+import * as timeline from "./timeline";
+import { LINK_MS } from "./history";
 import { detailsText, renderDetails } from "./details";
 import { bindColumns, renderBody, renderHead, sortTracks, toCsv, type TableState } from "./table";
 import { renderLoad } from "./loadview";
@@ -25,7 +27,7 @@ const state = {
   intervalMs: 0,
   iface: null as string | null,
   probe: null as string | null,
-  mode: "scanner" as "scanner" | "survey" | "checks",
+  mode: "scanner" as "scanner" | "survey" | "checks" | "timeline",
   bands: new Set<Band>(ALL_BANDS),
   filter: "",
   showHidden: true,
@@ -40,8 +42,7 @@ const state = {
   lastInterface: "",
   connLabel: "",
   link: null as LinkInfo | null,
-  // ponytail: in-memory, capped; C3 (disk log) can persist it
-  linkEvents: [] as LinkEvent[],
+  linkEvents: [] as LinkEvent[], // the latest 1000; the Timeline keeps them on disk
   apEvents: [] as ApEvent[], // capped like linkEvents
   watch: load("wifisight.watch") ?? "", // filter for the AP change log: what to show, not what to record
   checksOn: load("wifisight.checks") === "1",
@@ -68,6 +69,9 @@ const checksBusy = new Set<string>();
 let probeOs = ""; // of the probe in the settings, once it has answered
 let linkGen = 0; // bumped when the interface / probe changes, so the switch isn't logged as a roam
 let linkKnown = false; // the first answer after a reset only sets the baseline
+let linkLow: number | null = null; // weakest signal since the Timeline's last record of the link
+let linkRecorded = 0; // when that was
+let linkSeen = false; // since the last reset
 
 function passesFilters(t: Track, bands = true): boolean {
   return (!bands || state.bands.has(t.info.band)) && (state.showHidden || !t.info.hidden) && matchFilter(t, state.filter);
@@ -171,6 +175,30 @@ function resetLink() {
   state.link = null;
   linkGen++;
   linkKnown = false;
+  linkLow = null;
+  linkSeen = false;
+}
+
+/** Tell the Timeline where its measurements come from, from now on. */
+const recordSource = () =>
+  timeline.record({ k: "source", t: Date.now(), name: `${state.probe ? `probe ${state.probe}` : "this computer"}${state.iface ? `, ${state.iface}` : ""}` });
+
+/** For the Timeline: every few seconds, and at once when the AP changed. */
+function recordLink(l: LinkInfo | null, ev: LinkEvent | null) {
+  // macOS and Windows also say "no link" when they lack location access: believe it only after there was one
+  linkSeen ||= !!l;
+  if (!linkSeen && !/linux$/.test(state.probe && !api.isProbePage ? probeOs : state.os)) return;
+  const t = Date.now();
+  const ap = l && (apName(l.bssid) || l.bssid);
+  if (ev) {
+    timeline.record({ k: "roam", t: ev.t, e: ev, from: ev.from ? apName(ev.from) || ev.from : "", to: ap ?? "" });
+    linkLow = null;
+  }
+  if (l?.rssiDbm != null) linkLow = Math.min(linkLow ?? 0, l.rssiDbm);
+  if (!ev && t - linkRecorded < LINK_MS - 500) return;
+  timeline.record({ k: "link", t, rssi: l && linkLow, tx: l?.txMbps ?? null, ap });
+  linkRecorded = t;
+  linkLow = null;
 }
 
 /** Every second, independent of scanning: roaming tests run with scans paused (scans disturb roaming). */
@@ -185,6 +213,7 @@ async function pollLink() {
     if (ev && state.linkEvents.push(ev) > 1000) state.linkEvents.shift();
     state.link = l;
     linkKnown = true;
+    recordLink(l, ev);
     renderStatus();
   } catch {
     // probe without /link, or a transient failure: keep the last state rather than log a fake disconnect
@@ -213,6 +242,7 @@ async function runCheck(target: string) {
   }
   if (g !== checksGen) return;
   checksBusy.delete(target);
+  timeline.record({ k: "check", t, target, ms: s.ms == null ? null : Math.round(s.ms * 100) / 100, ...(scan && { scan }), ...(s.error && { err: true }) });
   state.checks.set(target, [...(state.checks.get(target) ?? []), { t, ...s, scan }].slice(-720));
   renderChecks();
 }
@@ -296,11 +326,16 @@ function renderChecksTab() {
   checksChart.latency(series, now, checksHistoryMs);
 }
 
+/** AP name (else SSID) of the scanned BSS (or AP MLD) with that address. */
+function apName(bssid: string): string {
+  const t = state.tracks.get(bssid) ?? [...state.tracks.values()].find((t) => t.info.mld === bssid);
+  return (t && (t.info.apName || t.info.ssid)) || "";
+}
+
 /** "hall-1 (aa:bb:…)" from the scanned BSS (or AP MLD) with that address. */
 function apLabel(bssid: string | null): string {
   if (!bssid) return "";
-  const t = state.tracks.get(bssid) ?? [...state.tracks.values()].find((t) => t.info.mld === bssid);
-  const name = t && (t.info.apName || t.info.ssid);
+  const name = apName(bssid);
   return name ? `${name} (${bssid})` : bssid;
 }
 
@@ -331,6 +366,7 @@ function notRecording(): string {
 /** An event is logged once it is certain but carries the time it began, so keep the log sorted. */
 function logChanges(events: ApEvent[]) {
   if (!events.length) return;
+  for (const e of events) timeline.record({ k: "ap", t: e.t, e });
   const all = [...state.apEvents, ...events].sort((a, b) => a.t - b.t);
   let extra = all.length - 1000; // full: drop the oldest, those that Watch hides first
   state.apEvents = all.filter((e) => extra <= 0 || concerns(e, isWatched) || extra-- <= 0).slice(-1000);
@@ -548,6 +584,7 @@ function bindWindow() {
       scanner: () => setMode("scanner"),
       survey: () => setMode("survey"),
       checks: () => setMode("checks"),
+      timeline: () => setMode("timeline"),
     }).catch(console.error);
   menuBar();
   onLang.push(menuBar);
@@ -578,11 +615,13 @@ function bindToolbar() {
     resetLink();
     resetChecks();
     dropScans();
+    recordSource();
     loadInterfaces().then(clearSession);
   };
   $<HTMLSelectElement>("sel-iface").onchange = (e) => {
     state.iface = (e.target as HTMLSelectElement).value || null;
     clearSession();
+    recordSource();
   };
   $("band-filter").onclick = (e) => {
     const b = (e.target as HTMLElement).closest("button");
@@ -744,6 +783,7 @@ function bindMenu() {
     if (document.documentElement.dataset.theme) return;
     recolor();
     render();
+    timeline.render();
   });
   const dlg = $<HTMLDialogElement>("dlg-clear");
   dlg.onclose = () => {
@@ -777,6 +817,12 @@ function bindSettings() {
   for (const [id, key] of [["chk-autoupdate", "wifisight.autoUpdate"], ["chk-beta", "wifisight.beta"]]) {
     $<HTMLInputElement>(id).onchange = (e) => save(key, (e.target as HTMLInputElement).checked ? "1" : "0");
   }
+}
+
+/** From elsewhere than the Checks tab: switched on there, unless there is nothing to check. */
+function startChecks() {
+  if (!state.checkTargets.length) return setMode("checks");
+  if (!state.checksOn) $("chk-checks").click();
 }
 
 /** The Checks tab. */
@@ -973,10 +1019,12 @@ function setMode(mode: typeof state.mode) {
   $("main").hidden = mode !== "scanner";
   $("survey").hidden = mode !== "survey";
   $("checks").hidden = mode !== "checks";
+  $("timeline").hidden = mode !== "timeline";
   survey.setActive(mode === "survey");
   renderViewButton();
   if (mode === "scanner") render();
   if (mode === "checks") renderChecks();
+  timeline.setActive(mode === "timeline");
 }
 
 const THEMES = ["", "dark", "light"]; // "" = follow the OS
@@ -999,6 +1047,7 @@ function setTheme(t: string) {
   save("wifisight.theme", t);
   recolor();
   render();
+  timeline.render();
 }
 
 async function requestLocation() {
@@ -1159,6 +1208,9 @@ async function init() {
     holdScans,
     status: (msg) => ($("st-warn").textContent = msg),
   });
+  onLang.push(timeline.relang);
+  timeline.init({ targets: () => state.checkTargets, color: checkColor, checksOn: () => state.checksOn && state.checkTargets.length > 0, startChecks, isWatched }, stamp);
+  if (api.hasBackend) recordSource();
   render();
   scanOnce();
   setInterval(pollChecks, 5000);

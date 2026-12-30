@@ -1,3 +1,5 @@
+mod history;
+
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -344,6 +346,29 @@ fn autosave_read(state: State<'_, AppState>) -> Option<String> {
     std::fs::read_to_string(state.data_dir.join("survey-autosave.json")).ok()
 }
 
+/// Add lines to the Timeline's recording (see `history`).
+#[tauri::command]
+async fn history_append(state: State<'_, AppState>, lines: String) -> Result<(), String> {
+    let dir = state.data_dir.join("history");
+    blocking(move || {
+        let now = std::time::UNIX_EPOCH.elapsed().map_err(|e| e.to_string())?;
+        history::append(&dir, &lines, now.as_millis() as u64).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn history_read(state: State<'_, AppState>, from: u64, to: u64) -> Result<String, String> {
+    let dir = state.data_dir.join("history");
+    blocking(move || history::read(&dir, from, to).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.data_dir.join("history");
+    blocking(move || history::clear(&dir).map_err(|e| e.to_string())).await
+}
+
 #[tauri::command]
 fn request_location(app: tauri::AppHandle) -> Result<(), String> {
     app.run_on_main_thread(wifi_scan::request_location_permission)
@@ -384,6 +409,9 @@ pub fn run() {
             autosave_write,
             save_bytes,
             autosave_read,
+            history_append,
+            history_read,
+            history_clear,
             request_location,
             check_update
         ])
@@ -409,6 +437,9 @@ mod tests {
         let r: Option<u8> = super::probe_get(&addr, "/link", [("iface", "{ab cd}&x")]).unwrap();
         assert_eq!(r, None);
         let line = server.join().unwrap();
-        assert!(line.starts_with("GET /link?iface=%7Bab%20cd%7D%26x "), "{line}");
+        assert!(
+            line.starts_with("GET /link?iface=%7Bab%20cd%7D%26x "),
+            "{line}"
+        );
     }
 }

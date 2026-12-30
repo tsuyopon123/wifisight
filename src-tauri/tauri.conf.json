@@ -46,7 +46,8 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "files": { "Resources/ja.lproj/InfoPlist.strings": "ja.lproj/InfoPlist.strings" }
+      "files": { "Resources/ja.lproj/InfoPlist.strings": "ja.lproj/InfoPlist.strings" },
+      "entitlements": "Entitlements.plist"
     },
     "linux": {
       "deb": {
