@@ -172,15 +172,16 @@ body {
 }
 #main,
 #survey,
-#checks {
+#checks,
+#timeline {
   grid-row: 3;
 }
 .statusbar {
   grid-row: 4;
 }
-/* Scanner-only controls (session filters, charts, CSV / JSON export) step aside in Survey and Checks */
-body:is([data-mode="survey"], [data-mode="checks"]) .scanner-only,
-body[data-mode="checks"] .bss-only {
+/* Scanner-only controls (session filters, charts, CSV / JSON export) step aside elsewhere */
+body:is([data-mode="survey"], [data-mode="checks"], [data-mode="timeline"]) .scanner-only,
+body:is([data-mode="checks"], [data-mode="timeline"]) .bss-only {
   display: none !important;
 }
 
@@ -1692,4 +1693,133 @@ button.icon-label svg {
 }
 #dlg-help code {
   font: 12px var(--mono);
+}
+
+/* ── timeline ── */
+#timeline {
+  display: grid;
+  grid-template-rows: auto auto minmax(220px, 1fr) auto auto;
+  min-height: 0;
+  overflow: auto;
+}
+.tl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.tl-bar .warn {
+  color: var(--warn);
+}
+#tl-span {
+  font-variant-numeric: tabular-nums;
+}
+#tl-off {
+  color: var(--fg-2);
+}
+#tl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 0 12px 6px;
+  color: var(--fg-2);
+  font-size: 11.5px;
+}
+#tl-legend i,
+.tl-key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+}
+#tl-chart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+#tl-cursor,
+#tl-box {
+  position: absolute;
+  top: 0;
+  bottom: 22px;
+  pointer-events: none;
+}
+#tl-cursor {
+  border-left: 1px solid var(--fg-3);
+}
+#tl-box {
+  background: var(--sel);
+}
+#tl-empty {
+  pointer-events: none;
+}
+.tl-overview {
+  position: relative;
+  height: 32px;
+  margin: 2px 0 8px;
+}
+#tl-over {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#tl-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--sel);
+  pointer-events: none;
+}
+#tl-window i {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+#tl-window i:last-child {
+  left: auto;
+  right: 2px;
+}
+#tl-window.all {
+  background: none;
+  border-color: var(--line-2);
+}
+#tl-window.all i {
+  background: var(--fg-3);
+}
+.tl-list {
+  max-height: 32vh;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+#tl-problems th,
+#tl-problems td {
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+#tl-problems td:last-child {
+  width: 50%;
+  white-space: normal;
+}
+#tl-problems tr[data-from] {
+  cursor: pointer;
+}
+#tl-problems tr[data-from]:hover {
+  background: var(--hover);
+}
+#tl-problems tr.sel {
+  background: var(--sel);
 }

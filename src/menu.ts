@@ -95,7 +95,7 @@ export const columnItems = (cols: { key: string; label: string }[], hidden: stri
   cols.map((c) => ({ text: c.label, checked: !hidden.includes(c.key), action: () => toggle(c.key) }));
 
 /** macOS menu bar: Tauri's default one (About, Edit, Window, …) plus the app's own commands. */
-export async function installMenuBar(run: Record<"settings" | "csv" | "json" | "clear" | "scanner" | "survey" | "checks", () => void>) {
+export async function installMenuBar(run: Record<"settings" | "csv" | "json" | "clear" | "scanner" | "survey" | "checks" | "timeline", () => void>) {
   const { Menu } = await import("@tauri-apps/api/menu");
   const item = (text: string, key: keyof typeof run, accelerator?: string): MenuEntry => ({
     text,
@@ -111,6 +111,6 @@ export async function installMenuBar(run: Record<"settings" | "csv" | "json" | "
   await byName
     .get("File")
     ?.insert(await nativeItems([item("Export Table as CSV…", "csv"), item("Export Session Log (JSON)…", "json"), "-", item("Clear Session…", "clear"), "-"]), 0);
-  await byName.get("View")?.insert(await nativeItems([item("Scanner", "scanner", "CmdOrCtrl+1"), item("Survey", "survey", "CmdOrCtrl+2"), item("Checks", "checks", "CmdOrCtrl+3"), "-"]), 0);
+  await byName.get("View")?.insert(await nativeItems([item("Scanner", "scanner", "CmdOrCtrl+1"), item("Survey", "survey", "CmdOrCtrl+2"), item("Checks", "checks", "CmdOrCtrl+3"), item("Timeline", "timeline", "CmdOrCtrl+4"), "-"]), 0);
   await menu.setAsAppMenu();
 }

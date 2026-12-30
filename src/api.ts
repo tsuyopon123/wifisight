@@ -160,6 +160,24 @@ export async function autosaveRead(): Promise<string | null> {
   }
 }
 
+/** The Timeline's recording: on disk in the app; on the probe's page it lasts until the page closes. */
+let pageHistory: string[] = [];
+
+export async function historyAppend(lines: string[]): Promise<void> {
+  if (isTauri) return invoke("history_append", { lines: lines.join("\n") });
+  pageHistory = [...pageHistory, ...lines].slice(-300000); // a day or more
+}
+
+export async function historyRead(from: number, to: number): Promise<string> {
+  if (isTauri) return invoke("history_read", { from: Math.max(0, Math.floor(from)), to: Math.ceil(to) });
+  return pageHistory.join("\n"); // the caller picks the range
+}
+
+export async function historyClear(): Promise<void> {
+  if (isTauri) return invoke("history_clear");
+  pageHistory = [];
+}
+
 export async function ask(message: string): Promise<boolean> {
   if (isTauri) return (await import("@tauri-apps/plugin-dialog")).ask(message, { kind: "warning" });
   return window.confirm(message);

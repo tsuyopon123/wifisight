@@ -13,6 +13,7 @@
           <button data-mode="scanner" class="on" aria-pressed="true" title="Scanner (⌘1 / Ctrl+1)">Scanner</button>
           <button data-mode="survey" aria-pressed="false" title="Survey (⌘2 / Ctrl+2)">Survey</button>
           <button data-mode="checks" aria-pressed="false" title="Connectivity checks (⌘3 / Ctrl+3)">Checks</button>
+          <button data-mode="timeline" aria-pressed="false" title="Timeline (⌘4 / Ctrl+4)">Timeline</button>
         </div>
         <button id="btn-run" title="Start / pause scanning (Space)">Pause</button>
         <label class="field" title="Scan interval"><span>Interval</span>
@@ -222,6 +223,48 @@
       </aside>
     </main>
 
+    <main id="timeline" hidden>
+      <div class="tl-bar">
+        <label class="field small">Range
+          <select id="tl-range">
+            <option value="900000">15 min</option>
+            <option value="3600000" selected>1 h</option>
+            <option value="21600000">6 h</option>
+            <option value="86400000">24 h</option>
+          </select>
+        </label>
+        <button id="tl-prev" title="Earlier (kept for 7 days)" aria-label="Earlier">‹</button>
+        <button id="tl-next" title="Later" aria-label="Later">›</button>
+        <button id="tl-out" title="Zoom out (or scroll on the chart)" aria-label="Zoom out">−</button>
+        <button id="tl-in" title="Zoom in (or scroll, or drag over a part)" aria-label="Zoom in">+</button>
+        <span id="tl-span"></span>
+        <button id="tl-live" hidden>Now</button>
+        <span id="tl-off" hidden>Checks are off. <button id="tl-start">Start checking</button></span>
+        <span id="tl-error" class="warn" role="status"></span>
+        <div class="spacer"></div>
+        <button id="tl-csv">Export CSV…</button>
+        <button id="tl-clear">Clear…</button>
+      </div>
+      <div id="tl-legend"></div>
+      <div class="canvas-wrap">
+        <canvas id="tl-chart" role="img" aria-label="Loss, latency, signal and events over time"></canvas>
+        <div id="tl-box" hidden></div>
+        <div id="tl-cursor" hidden></div>
+        <div class="tooltip" id="tl-tip" hidden></div>
+        <div id="tl-empty" class="empty" hidden><p></p></div>
+      </div>
+      <div class="tl-overview" title="The whole range: drag the frame to move, its ends to resize">
+        <canvas id="tl-over" role="img" aria-label="Signal, roams and problems of the whole range"></canvas>
+        <div id="tl-window"><i></i><i></i></div>
+      </div>
+      <section class="tl-list">
+        <table class="mini" id="tl-problems">
+          <thead><tr><th>Problem at</th><th class="num">Lasted</th><th>Checks</th><th title="Where to look first: a hint, not proof">Look at</th><th>Why</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </main>
+
     <footer class="statusbar">
       <span><span id="st-platform"></span><button type="button" id="st-update" class="st-link" title="Open Settings to update" hidden></button></span>
       <span><span id="st-scan"></span><button type="button" id="st-roams" class="st-link" title="Roaming log" hidden></button><button type="button" id="st-changes" class="st-link" title="AP change log" hidden></button><button type="button" id="st-checks" class="st-link" title="Open Checks" hidden></button></span>
@@ -276,7 +319,7 @@
         <h3>Everywhere</h3>
         <dl>
           <dt><kbd>Space</kbd></dt><dd>Start / pause scanning</dd>
-          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd></dt><dd>Scanner / Survey / Checks (Ctrl on Windows / Linux)</dd>
+          <dt><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd> <kbd>⌘4</kbd></dt><dd>Scanner / Survey / Checks / Timeline (Ctrl on Windows / Linux)</dd>
           <dt><kbd>⌘F</kbd></dt><dd>Go to the filter field (Ctrl on Windows / Linux)</dd>
           <dt><kbd>?</kbd></dt><dd>This help</dd>
         </dl>
@@ -357,7 +400,7 @@
     <dialog id="dlg-clear" aria-labelledby="dlg-clear-title">
       <form method="dialog">
         <h2 id="dlg-clear-title">Clear session?</h2>
-        <p>All collected BSS and signal history will be discarded. Export first if you need it.</p>
+        <p>All collected BSS and signal history will be discarded, but not the Timeline. Export first if you need it.</p>
         <div class="dlg-actions">
           <button value="cancel" autofocus>Cancel</button>
           <button value="ok" class="danger-solid">Clear</button>
