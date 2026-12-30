@@ -486,7 +486,7 @@ try {
     const seen = () => ev(`[document.documentElement.lang, document.getElementById("btn-run").textContent, document.querySelector('#bss-table [data-sort="rssi"]').textContent.replace(/[▲▼]/, ""), document.getElementById("filter").placeholder.slice(0, 6), document.getElementById("probe-status").textContent.slice(0, 5), document.getElementById("check-submit").textContent].join("|")`);
     const en = await seen();
     await pick("ja");
-    check("J1 Japanese, without a restart", await seen(), "ja|一時停止|信号|フィルター |外部の P|追加");
+    check("J1 Japanese, without a restart", await seen(), "ja|一時停止|RSSI|フィルター |外部の P|追加");
     await pick("en");
     check("J2 and back", [await seen(), en].join("\n"), [en, "en|Pause|Signal|Filter|Exter|Add"].join("\n"));
   }
@@ -561,7 +561,7 @@ try {
     check("T3 Ctrl+4 shows it, with the problem and where to look", await rows(), "1m00s|ping4 192.0.2.1 failed|Upstream|gateway is fine");
     const pick = (v) => ev(`(() => { const s = document.getElementById("sel-lang"); s.value = "${v}"; s.dispatchEvent(new Event("change")); })()`);
     await pick("ja");
-    check("T3b in Japanese, the reason too", await rows(), "1m00s|ping4 192.0.2.1 失敗|上流|gateway は正常");
+    check("T3b in Japanese, the reason too", await rows(), "1 分 00 秒|ping4 192.0.2.1 失敗|上流|gateway は正常");
     await pick("en");
     check("T3c and back", await rows(), "1m00s|ping4 192.0.2.1 failed|Upstream|gateway is fine");
     const shown = () => ev(`document.getElementById("tl-span").textContent`);

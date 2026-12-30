@@ -25,7 +25,8 @@ export function tlBackend(text: string): string {
 // ───────── index.html ─────────
 
 const ATTRS = ["title", "placeholder", "aria-label"];
-const english = (key: string) => key.replace(/\|\w+$/, "");
+/** The English of a key: what CSV has. */
+export const english = (key: string) => key.replace(/\|\w+$/, "");
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Every text and attribute in index.html, with its English original. */

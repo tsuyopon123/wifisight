@@ -20,7 +20,7 @@ interface Host {
 const LEAD_MS = 600000;
 const KEEP_MS = 7 * 86400000; // history.rs deletes what is older
 const FLUSH_MS = 5000;
-const PAD = { l: 44, r: 14, t: 6, b: 22 };
+const PAD = { l: 52, r: 14, t: 6, b: 22 };
 const [MS_LO, MS_HI] = [0.2, 5000]; // as in the Checks tab
 const [DBM_LO, DBM_HI] = [-95, -30];
 const LOSS_ROW = 7;
@@ -132,7 +132,7 @@ export function render() {
   const date = day(s.from) !== today || day(s.to) !== today;
   $("tl-span").textContent = `${date ? day(s.from) + " " : ""}${clock(s.from, false)} – ${date && day(s.from) !== day(s.to) ? day(s.to) + " " : ""}${clock(s.to, false)}`;
   $("tl-live").hidden = end === null && !zoom;
-  $("tl-live").textContent = tl(zoom ? "Reset zoom" : "Now");
+  $("tl-live").textContent = tl(zoom ? "Reset zoom" : "Now|live");
   $<HTMLButtonElement>("tl-next").disabled = end === null && (!zoom || zoom.to > Date.now() - 1000);
   $<HTMLButtonElement>("tl-in").disabled = s.to - s.from <= MIN_MS;
   $<HTMLButtonElement>("tl-out").disabled = !zoom;

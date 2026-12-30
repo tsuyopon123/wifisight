@@ -1,5 +1,5 @@
 import { columnItems, popupMenu } from "./menu";
-import { tl, type Key } from "./i18n";
+import { english, tl, type Key } from "./i18n";
 import type { Track } from "./types";
 import { csvCell, esc, fmtAgo, fmtRate, isDfs, load, save, signalColor, ssidLabel, vendorHtml } from "./util";
 
@@ -61,7 +61,7 @@ const COLUMNS: Col[] = [
   },
   {
     key: "rssi",
-    label: "Signal",
+    label: "Signal|column",
     num: true,
     sort: (t) => t.info.rssiDbm,
     html: (t) => {
@@ -232,7 +232,7 @@ export function toCsv(rows: Track[]): string {
   const q = csvCell;
   const extra = ["freq_mhz", "center_freq_mhz", "min_rssi", "max_rssi", "akm", "pairwise", "pmf", "generation", "rcoi", "first_seen"];
   const cols = visibleCols();
-  const head = [...cols.map((c) => c.label), ...extra].map(q).join(",");
+  const head = [...cols.map((c) => english(c.label)), ...extra].map(q).join(",");
   const lines = rows.map((t) =>
     [
       ...cols.map((c) => c.text(t)),

@@ -121,9 +121,9 @@ export function fmtRate(r: number | null): string {
 
 export function fmtAgo(ms: number): string {
   const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return tl("{s}s", { s });
   const m = Math.floor(s / 60);
-  return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  return tl("{m}m{s}s", { m, s: String(s % 60).padStart(2, "0") });
 }
 
 export function isDfs(b: BssInfo): boolean {
