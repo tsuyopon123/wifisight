@@ -102,6 +102,13 @@ export interface Interface {
   mac: string | null;
 }
 
+/** One connectivity check (crates/wifi-scan/src/net.rs). */
+export interface CheckResult {
+  ok: boolean;
+  ms: (number | null)[]; // per attempt; null = no answer
+  detail: string;
+}
+
 /** `GET /` of an external probe (wifisight-cli serve). */
 export interface ProbeInfo {
   app: string;
@@ -158,4 +165,15 @@ export interface LinkEvent {
   rssiAfter: number | null;
   txBefore: number | null;
   txAfter: number | null;
+}
+
+/** One line of the AP change log (see changes.ts). */
+export interface ApEvent {
+  t: number;
+  kind: "new" | "lost" | "back" | "ssid" | "channel" | "width" | "security";
+  info: BssInfo; // after the change, or when last heard; IEs stripped
+  was: BssInfo | null; // before the change (ssid / channel / width / security)
+  from: string; // the same change as text
+  to: string;
+  gapMs: number | null; // back: how long it was gone
 }

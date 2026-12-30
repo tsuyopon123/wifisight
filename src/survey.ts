@@ -17,8 +17,10 @@ import {
   type Radio,
   type Sample,
 } from "./heatmap";
-import type { Band, BssInfo, Snapshot } from "./types";
-import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, openColumnPicker, placeTip, save, setHtml, setOn, signalColor, ssidLabel } from "./util";
+import { checkError, fmtMs, summarize, targetLabel } from "./checks";
+import { columnItems, popupMenu } from "./menu";
+import type { Band, BssInfo, CheckResult, Snapshot } from "./types";
+import { $, CLASS_VARS, SIGNAL_STEPS, colorFor, cssVar, esc, keepFocus, load, placeTip, save, setHtml, setOn, signalColor, ssidLabel } from "./util";
 
 interface SurveyPoint {
   id: string;
@@ -28,6 +30,8 @@ interface SurveyPoint {
   scans: number;
   rssi: Record<string, number>;
   noise?: Record<string, number>; // only where the OS reports noise
+  checks?: Record<string, { ms: number | null; loss: number }>; // per target: median (null = no answer), lost share 0..1
+  checksT?: number; // `t` of the scans they belong to; older than `t` if the point was measured again without them
 }
 
 interface SurveyProject {
@@ -57,6 +61,11 @@ export interface SurveyHost {
   running(): boolean;
   /** Scan interval (ms), for the time-per-point estimate. */
   intervalMs(): number;
+  /** Connectivity check targets from the settings. */
+  checkTargets(): string[];
+  check(target: string): Promise<CheckResult>;
+  /** No new scans until `release`; `ready` once the radio is back on its channel. */
+  holdScans(): { ready: Promise<void>; release(): void };
   status(msg: string): void;
 }
 
@@ -95,7 +104,7 @@ function saveApView() {
   save(AP_VIEW_KEY, JSON.stringify(apView));
 }
 
-type Metric = "signal" | "second" | "snr" | "cci" | "channel";
+type Metric = "signal" | "second" | "snr" | "cci" | "channel" | "latency" | "loss";
 
 const SIGNAL_LEGEND = [...SIGNAL_STEPS.map((s) => `≥${s}`), `<${SIGNAL_STEPS[SIGNAL_STEPS.length - 1]}`];
 
@@ -107,7 +116,11 @@ const METRICS: Record<Metric, { label: string; unit: string; steps: number[]; hi
   cci: { label: "Co-channel APs", unit: "APs", steps: [0.5, 1.5, 2.5, 3.5], higher: false, dbm: false, legend: ["0", "1", "2", "3", "4+"] },
   // categorical: value = primary channel frequency (MHz, unique across bands), one colour per channel
   channel: { label: "Strongest channel", unit: "", steps: [], higher: true, dbm: false, legend: [] },
+  // of a connectivity check target, not of a BSS: SSID, band and AP don't matter
+  latency: { label: "Latency", unit: "ms", steps: [20, 50, 100, 200], higher: false, dbm: false, legend: ["≤20", "≤50", "≤100", "≤200", ">200"] },
+  loss: { label: "Packet loss", unit: "%", steps: [1, 10, 20, 40], higher: false, dbm: false, legend: ["≤1", "≤10", "≤20", "≤40", ">40"] },
 };
+const isCheck = () => metric === "latency" || metric === "loss";
 
 const CELL_PX = 6;
 const DEFAULT_MASK = 0.15;
@@ -132,6 +145,9 @@ let img: HTMLImageElement | null = null;
 let metric: Metric = "signal";
 // what the map and the AP list show: SSID and band narrow both; an AP (and one of its BSSIDs) narrows the map
 let sel: { ssid: string | null; band: Band | null; ap: string | null; bssid: string | null } = { ssid: null, band: null, ap: null, bssid: null };
+let checkTarget = ""; // what the latency and loss maps show
+/** Latencies from here on, and no answer, weigh the same on the heatmap: red about halfway to a good neighbour. */
+const MAX_MS = 400;
 let selectedPoint: string | null = null;
 let scansPerPoint = 1;
 let instant = true; // record the latest scan right away instead of waiting for new ones
@@ -146,9 +162,10 @@ let measuring: {
   err: string;
   samples: Record<string, number[]>;
   noise: Record<string, number[]>;
+  checking: string; // scans done, now the connectivity checks: what it is doing
 } | null = null;
 // a point whose measurement gave up after MAX_FAILS failed scans
-let stalled: { id: string; msg: string } | null = null;
+let stalled: { id: string; msg: string; checks?: boolean } | null = null; // checks: only (some of) those are missing
 // ponytail: undo is in memory only (lost on restart); the autosave covers crashes
 let undos: { label: string; undo: () => void }[] = [];
 let toastTimer: number | undefined;
@@ -218,6 +235,8 @@ function bandsInScope(): Band[] {
  * the channel map always has a band, and a focused AP / BSSID that the picks no longer cover is dropped.
  */
 function normalizeSel() {
+  const targets = checkedTargets();
+  if (!targets.includes(checkTarget)) checkTarget = targets[0] ?? "";
   if (metric === "channel" && (sel.band == null || sel.band === "other")) sel.band = bandsInScope()[0] ?? "5";
   const bss = project?.bss ?? {};
   const scope = scopeBssids();
@@ -225,7 +244,13 @@ function normalizeSel() {
   if (sel.bssid != null && (sel.ap == null || !scope.includes(sel.bssid))) sel.bssid = null;
 }
 
+const checksTime = (p: SurveyPoint) => new Date(p.checksT ?? p.t).toLocaleTimeString();
+
+/** Targets that were checked at any point. */
+const checkedTargets = () => [...new Set((project?.points ?? []).flatMap((p) => Object.keys(p.checks ?? {})))];
+
 function layerLabel(): string {
+  if (isCheck()) return targetLabel(checkTarget) || "no target";
   const parts = [sel.ssid ?? "all SSIDs", sel.band && `${sel.band} GHz`, sel.ap && `AP ${apLabel(sel.ap)}`, sel.bssid];
   return parts.filter(Boolean).join(" · ");
 }
@@ -236,9 +261,13 @@ function samplesFor(bssids: string[]): Sample[] {
     .map((p) => ({ x: p.x, y: p.y, v: layerValue(p.rssi, bssids) }));
 }
 
-/** Metric value at one point; null = no data (grey dot, left out of the heatmap). */
+/** Metric value at one point; null = no data (grey dot, left out of the heatmap), Infinity = no answer (latency). */
 function pointValue(p: SurveyPoint, bssids: string[], radios: Record<string, Radio>): number | null {
   if (!project || !p.scans) return null;
+  if (isCheck()) {
+    const c = p.checks?.[checkTarget];
+    return !c ? null : metric === "loss" ? c.loss * 100 : (c.ms ?? Infinity);
+  }
   const bss = project.bss;
   if (metric === "signal") return layerValue(p.rssi, bssids);
   if (metric === "second") return secondBest(p.rssi, bssids, (b) => apKey(b, bss[b].apName));
@@ -255,6 +284,9 @@ function radiosOf(): Record<string, Radio> {
   return Object.fromEntries(Object.values(project?.bss ?? {}).map((b) => [b.bssid, { ap: apKey(b.bssid, b.apName), lo: b.freqLowMhz, hi: b.freqHighMhz }]));
 }
 
+/** A value as the heatmap takes it: no answer, and any latency above, counts as MAX_MS. */
+const onMap = (v: number) => (metric === "latency" ? Math.min(v, MAX_MS) : v);
+
 const noData = (v: number | null): v is null => v == null || (METRICS[metric].dbm && v <= FLOOR_DBM);
 
 /** Any BSS on the primary channel at `mhz`. */
@@ -262,6 +294,7 @@ const onFreq = (mhz: number) => Object.values(project?.bss ?? {}).find((b) => b.
 
 /** Point value as shown on the map / in the list. */
 function fmt(v: number): string {
+  if (v === Infinity) return "no answer";
   return metric === "channel" ? String(onFreq(v)?.channel ?? v) : String(Math.round(v));
 }
 
@@ -424,6 +457,7 @@ function beep() {
 
 /** Fed every scan result from main.ts. */
 export function onSnapshot(s: Snapshot) {
+  if (measuring?.checking) return;
   lastSnap = s;
   if (!project || !measuring) return;
   if (measuring.skip > 0) {
@@ -445,18 +479,63 @@ export function onSnapshot(s: Snapshot) {
   pt.noise = Object.keys(measuring.noise).length ? medians(measuring.noise) : undefined;
   pt.scans = scansPerPoint;
   pt.t = s.timestampMs;
+  if ($<HTMLInputElement>("sv-checks").checked && host.checkTargets().length) runChecks(measuring, pt);
+  else pointDone(pt);
+}
+
+function pointDone(pt: SurveyPoint, problem = "") {
   measuring = null;
-  host.status(`Point ${project.points.indexOf(pt) + 1}: ${Object.keys(pt.rssi).length} BSS`);
+  if (problem) stalled = { id: pt.id, msg: problem, checks: true };
+  host.status(`Point ${project!.points.indexOf(pt) + 1}: ${Object.keys(pt.rssi).length} BSS`);
   beep();
   autosave();
   render();
 }
 
+/** Latency and loss at a point whose scans are done. Scanning stops meanwhile, whatever happens to the point. */
+async function runChecks(m: NonNullable<typeof measuring>, pt: SurveyPoint) {
+  m.checking = "Waiting for the radio to finish scanning";
+  lastSnap = null; // Instant must not use it for the next spot, a while from now
+  autosave(); // the scans count even if the checks are cancelled
+  render();
+  const hold = host.holdScans();
+  let poll = 0;
+  // cancelled, deleted, started over, another survey opened: all of them replace `measuring`
+  const gone = new Promise<void>((ok) => (poll = window.setInterval(() => measuring !== m && ok(), 100)));
+  let problem = "";
+  try {
+    await Promise.race([hold.ready, gone]);
+    if (measuring !== m) return;
+    m.checking = "Measuring latency and loss";
+    render();
+    // Promise.all keeps the order of the list, not the one they answered in: the maps start with the first target
+    const all = Promise.all(
+      host.checkTargets().map(async (target) => {
+        try {
+          return [[target, summarize(await host.check(target))] as const];
+        } catch (e) {
+          problem = `${targetLabel(target)}: ${checkError(e)}`;
+          return [];
+        }
+      }),
+    );
+    const done = await Promise.race([all, gone]);
+    if (!done || measuring !== m) return;
+    const checks = Object.fromEntries(done.flat());
+    // all of them: an earlier result doesn't go with the new signal. Unless none could run (probe gone): nothing is lost
+    if (Object.keys(checks).length) Object.assign(pt, { checks, checksT: pt.t });
+  } finally {
+    window.clearInterval(poll);
+    hold.release();
+  }
+  pointDone(pt, problem);
+}
+
 /** Fed when main.ts voids every earlier scan (resume, interface / probe switch): nothing taken before counts. */
 export function onScanReset() {
   lastSnap = null; // Instant waits for a scan taken from now on
-  // a point being measured starts over, so it never mixes two spots or two radios
-  if (measuring) Object.assign(measuring, { left: scansPerPoint, fails: 0, err: "", samples: {}, noise: {} });
+  // a point being measured starts over, so it never mixes two spots or two radios (a new object: see runChecks)
+  if (measuring) measuring = { ...measuring, left: scansPerPoint, fails: 0, err: "", samples: {}, noise: {}, checking: "" };
 }
 
 /** Fed when main.ts drops a scan that was in flight at a reset: it never arrives, so stop waiting it out. */
@@ -467,7 +546,7 @@ export function onScanDropped() {
 /** Fed every failed scan from main.ts: counts toward giving up on the point being measured. */
 export function onScanError(msg: string) {
   lastSnap = null; // the last good scan predates the failure
-  if (!project || !measuring) return;
+  if (!project || !measuring || measuring.checking) return;
   if (measuring.skip > 0) {
     measuring.skip--;
     return render();
@@ -487,7 +566,7 @@ function measure(pt: SurveyPoint, isNew = false) {
   audio ??= new AudioContext();
   audio.resume();
   const inFlight = host.ensureRunning();
-  measuring = { id: pt.id, isNew, left: scansPerPoint, skip: inFlight ? 1 : 0, fails: 0, err: "", samples: {}, noise: {} };
+  measuring = { id: pt.id, isNew, left: scansPerPoint, skip: inFlight ? 1 : 0, fails: 0, err: "", samples: {}, noise: {}, checking: "" };
   stalled = null;
   selectedPoint = pt.id;
   if (instant && lastSnap) {
@@ -508,7 +587,7 @@ function cancelMeasure() {
     if (selectedPoint === pt.id) selectedPoint = null;
     autosave();
   }
-  host.status("Measuring cancelled");
+  host.status(m.checking ? "Latency and loss not measured" : "Measuring cancelled");
   render();
 }
 
@@ -566,22 +645,24 @@ function renderStatus() {
   if (measuring) {
     const done = scansPerPoint - measuring.left;
     const dots = Array.from({ length: scansPerPoint }, (_, i) => `<i class="${i < done ? "done" : ""}"></i>`).join("");
-    const sub = !host.running()
-      ? "Scanning is paused"
-      : measuring.err
-        ? `Scan failed: ${measuring.err} — retrying (${measuring.fails}/${MAX_FAILS})`
-        : measuring.skip
-          ? "Waiting for the scan in progress to finish…"
-          : `Scan ${Math.min(done + 1, scansPerPoint)} of ${scansPerPoint} — stay on the spot`;
+    const sub = measuring.checking
+      ? `${measuring.checking} — stay on the spot`
+      : !host.running()
+        ? "Scanning is paused"
+        : measuring.err
+          ? `Scan failed: ${measuring.err} — retrying (${measuring.fails}/${MAX_FAILS})`
+          : measuring.skip
+            ? "Waiting for the scan in progress to finish…"
+            : `Scan ${Math.min(done + 1, scansPerPoint)} of ${scansPerPoint} — stay on the spot`;
     err = !!measuring.err;
     html =
       `<span class="dots" aria-hidden="true">${dots}</span><span class="msg">Measuring point #${no(measuring.id)}<small>${esc(sub)}</small></span>` +
-      `<span class="btns">${host.running() ? "" : `<button data-st="resume" class="primary">Resume</button>`}<button data-st="cancel" title="Cancel (Esc)">Cancel</button></span>`;
+      `<span class="btns">${host.running() || measuring.checking ? "" : `<button data-st="resume" class="primary">Resume</button>`}<button data-st="cancel" title="Cancel (Esc)">Cancel</button></span>`;
   } else if (stalled) {
     err = true;
     html =
-      `<span class="msg">Point #${no(stalled.id)} not measured<small>${esc(stalled.msg)}</small></span>` +
-      `<span class="btns"><button data-st="retry" class="primary">Retry</button><button data-st="discard" title="Delete this point (Undo brings it back)">Delete</button></span>`;
+      `<span class="msg">Point #${no(stalled.id)} ${stalled.checks ? "has no result for some checks" : "not measured"}<small>${esc(stalled.msg)}</small></span>` +
+      `<span class="btns"><button data-st="retry" class="primary">Retry</button>${stalled.checks ? `<button data-st="keep" title="Keep the point as it is (Esc)">Keep</button>` : `<button data-st="discard" title="Delete this point (Undo brings it back)">Delete</button>`}</span>`;
   } else if (calib) {
     const step = !calib.a ? "Click the first of two points with a known distance" : !calib.b ? "Click the second point" : "Enter the real distance in the sidebar";
     html = `<span class="msg">Set scale<small>${step}</small></span><span class="btns"><button data-st="calib-cancel" title="Cancel (Esc)">Cancel</button></span>`;
@@ -697,7 +778,7 @@ function paint(ctx: CanvasRenderingContext2D, ch: number, v: typeof view, baseW:
   const values = p.points.map((pt) => pointValue(pt, bssids, radios));
   // channel map: a measured point without coverage still claims its area, as blank (NaN), so neighbours don't paint over it
   const samples = p.points.flatMap((pt, i) =>
-    values[i] != null ? [{ x: pt.x, y: pt.y, v: values[i]! }] : metric === "channel" && pt.scans ? [{ x: pt.x, y: pt.y, v: NaN }] : [],
+    values[i] != null ? [{ x: pt.x, y: pt.y, v: onMap(values[i]!) }] : metric === "channel" && pt.scans ? [{ x: pt.x, y: pt.y, v: NaN }] : [],
   );
   const hm = heatmap(samples, baseW, baseH);
   if (hm) {
@@ -792,7 +873,7 @@ function paint(ctx: CanvasRenderingContext2D, ch: number, v: typeof view, baseW:
       y = v.y + pt.y * v.h;
     const val = values[i];
     const isMeasuring = live && measuring?.id === pt.id;
-    const failed = live && stalled?.id === pt.id;
+    const failed = live && stalled?.id === pt.id && !stalled.checks;
     ctx.beginPath();
     ctx.arc(x, y, POINT_R * k, 0, Math.PI * 2);
     ctx.fillStyle = noData(val) ? "#888" : valueColor(val);
@@ -931,7 +1012,7 @@ async function exportPng() {
   halo(ctx, `${project.name} · ${new Date().toLocaleDateString()}`, w - 10 * k, h + band - 12 * k, k);
   const blob = await new Promise<Blob | null>((ok) => out.toBlob(ok, "image/png"));
   if (!blob) return host.status("PNG export failed");
-  const tag = [metric, sel.ssid, sel.band, sel.ap && apLabel(sel.ap), sel.bssid]
+  const tag = (isCheck() ? [metric, checkTarget] : [metric, sel.ssid, sel.band, sel.ap && apLabel(sel.ap), sel.bssid])
     .filter(Boolean)
     .join("-")
     .replace(/[^\w.-]+/g, "_");
@@ -957,7 +1038,16 @@ function renderSide() {
       b.disabled = !b.dataset.band && metric === "channel";
     });
   $("sv-band-hint").hidden = metric !== "channel";
+  $("sv-target-row").hidden = !isCheck();
+  for (const id of ["sv-ssid", "sv-band"]) $(id).closest<HTMLElement>(".sv-row")!.hidden = isCheck();
+  setHtml(
+    $("sv-target"),
+    checkedTargets()
+      .map((t) => `<option value="${esc(t)}"${t === checkTarget ? " selected" : ""}>${esc(targetLabel(t))}</option>`)
+      .join("") || `<option value="">Not measured yet</option>`,
+  );
   renderScale();
+  $<HTMLInputElement>("sv-checks").disabled = !host.checkTargets().length;
   for (const id of ["sv-save", "sv-export", "sv-scale-set"]) $<HTMLButtonElement>(id).disabled = !project;
   renderSaved();
   const secs = Math.round((scansPerPoint * host.intervalMs()) / 1000);
@@ -1022,23 +1112,24 @@ function renderSide() {
   // each point's value for the current layer / metric, so weak spots can be found from the list
   const lb = layerBssids();
   const radios = radiosOf();
-  const unit = { signal: "", second: "", snr: " dB", cci: "", channel: "" }[metric];
+  const m = METRICS[metric];
+  const unit = ({ dB: " dB", ms: " ms", "%": "%" } as Record<string, string>)[m.unit] ?? "";
   const valHtml = (p: SurveyPoint) => {
     const v = pointValue(p, lb, radios);
     return noData(v)
-      ? `<span class="val none" title="${METRICS[metric].label}: no data">–</span>`
-      : `<span class="val" title="${METRICS[metric].label}"><i class="lvl" style="background:${valueColor(v)}"></i>${fmt(v)}${unit}</span>`;
+      ? `<span class="val none" title="${m.label}: no data">–</span>`
+      : `<span class="val" title="${m.label}"><i class="lvl" style="background:${valueColor(v)}"></i>${fmt(v)}${Number.isFinite(v) ? unit : ""}</span>`;
   };
   const ptHtml = project.points.length
     ? project.points
         .map((p, i) => {
           const [cls, status] =
             measuring?.id === p.id
-              ? ["busy", `Measuring ${scansPerPoint - measuring.left}/${scansPerPoint}…`]
-              : stalled?.id === p.id
+              ? ["busy", measuring.checking ? "Checking…" : `Measuring ${scansPerPoint - measuring.left}/${scansPerPoint}…`]
+              : stalled?.id === p.id && !stalled.checks
                 ? ["err", "Scan failed"]
                 : p.scans
-                  ? ["", `${new Date(p.t).toLocaleTimeString()} · ${Object.keys(p.rssi).length} BSS`]
+                  ? ["", `${isCheck() && p.checks ? checksTime(p) : new Date(p.t).toLocaleTimeString()} · ${Object.keys(p.rssi).length} BSS`]
                   : ["muted", "Not measured"];
           return `<li data-point="${esc(p.id)}" data-kbd tabindex="0" class="${p.id === selectedPoint ? "sel" : ""}"><span class="no">${i + 1}</span>${valHtml(p)}<span class="st ${cls}">${status}</span>
         <button data-remeasure="${esc(p.id)}" title="Measure again (R)" aria-label="Measure point ${i + 1} again">↻</button><button data-del="${esc(p.id)}" title="Delete (Del)" aria-label="Delete point ${i + 1}">×</button></li>`;
@@ -1096,7 +1187,8 @@ function tooltip(h: { point?: SurveyPoint; marker?: ApGroup }): string {
       const n = p.noise?.[b];
       return esc(`${v} dBm${n != null ? ` (SNR ${v - n})` : ""} · ${ssidLabel(bss[b])} · ch${bss[b].channel} · ${b}`);
     });
-  return `<b>Point #${project!.points.indexOf(p) + 1}</b> <small>drag to move</small><br>${top.join("<br>") || "nothing heard"}`;
+  const checks = Object.entries(p.checks ?? {}).map(([t, c]) => esc(`${t}: ${fmtMs(c.ms)}, ${Math.round(c.loss * 100)}% lost${p.checksT === p.t ? "" : ` (${checksTime(p)})`}`));
+  return `<b>Point #${project!.points.indexOf(p) + 1}</b> <small>drag to move</small><br>${[...(top.length ? top : ["nothing heard"]), ...checks].join("<br>")}`;
 }
 
 async function readFile(input: HTMLInputElement, as: "text" | "dataURL"): Promise<string | null> {
@@ -1185,6 +1277,7 @@ function clickAt(ox: number, oy: number) {
     if (!project) return;
     project.points = project.points.filter((p) => p !== pt);
     if (measuring?.id === pt.id) measuring = null;
+    if (stalled?.id === pt.id) stalled = null;
     if (selectedPoint === pt.id) selectedPoint = null;
   });
   measure(pt, true);
@@ -1382,6 +1475,10 @@ function bindSidebar() {
     metric = (e.target as HTMLSelectElement).value as Metric; // channel → normalizeSel picks a band
     render();
   };
+  $<HTMLSelectElement>("sv-target").onchange = (e) => {
+    checkTarget = (e.target as HTMLSelectElement).value;
+    render();
+  };
   $("sv-ap-focus").onclick = (e) => {
     if (!(e.target as HTMLElement).closest("[data-unfocus]")) return;
     sel = { ...sel, ap: null, bssid: null };
@@ -1428,6 +1525,9 @@ function bindSidebar() {
     autosave();
   };
 
+  const checksBox = $<HTMLInputElement>("sv-checks");
+  checksBox.checked = load("wifisight.svChecks") === "1";
+  checksBox.onchange = () => save("wifisight.svChecks", checksBox.checked ? "1" : "0");
   const beepBox = $<HTMLInputElement>("sv-beep");
   beepBox.checked = load("wifisight.beep") === "1";
   beepBox.onchange = () => save("wifisight.beep", beepBox.checked ? "1" : "0");
@@ -1448,34 +1548,28 @@ function bindSidebar() {
 }
 
 function bindApList() {
-  // AP list: click header = sort, Columns ▾ / right-click header = show/hide columns
+  // AP list: click header = sort, Columns / right-click header = show/hide columns
   try {
     const saved = JSON.parse(load(AP_VIEW_KEY) ?? "null");
     if (saved?.sort) apView = saved;
   } catch {
     /* default view */
   }
-  const colPop = $("sv-col-pop");
-  const openCols = (x: number, y: number) => openColumnPicker(colPop, AP_COLS.slice(1), apView.hidden, x, y);
-  $("sv-ap-cols").onclick = (e) => {
-    e.stopPropagation();
-    const r = (e.target as HTMLElement).getBoundingClientRect();
-    openCols(r.left, r.bottom + 4);
-  };
+  const openCols = (at: HTMLElement | MouseEvent) =>
+    popupMenu(
+      columnItems(AP_COLS.slice(1), apView.hidden, (k) => {
+        apView.hidden = apView.hidden.includes(k) ? apView.hidden.filter((x) => x !== k) : [...apView.hidden, k];
+        saveApView();
+        renderSide();
+      }),
+      at,
+    );
+  $("sv-ap-cols").onclick = () => openCols($("sv-ap-cols"));
   $("sv-aps").oncontextmenu = (e) => {
     if (!(e.target as HTMLElement).closest("th")) return;
     e.preventDefault();
-    e.stopPropagation();
-    openCols(e.clientX, e.clientY);
+    openCols(e);
   };
-  colPop.onclick = (e) => e.stopPropagation();
-  colPop.onchange = (e) => {
-    const k = (e.target as HTMLInputElement).dataset.col!;
-    apView.hidden = apView.hidden.includes(k) ? apView.hidden.filter((x) => x !== k) : [...apView.hidden, k];
-    saveApView();
-    renderSide();
-  };
-  document.addEventListener("click", () => (colPop.hidden = true));
 
   $("sv-aps").onclick = (e) => {
     const t = e.target as HTMLElement;
@@ -1531,6 +1625,9 @@ function bindPoints() {
     } else if (act === "retry" && stalled) {
       const p = project?.points.find((q) => q.id === stalled!.id);
       if (p) measure(p, !p.scans);
+    } else if (act === "keep") {
+      stalled = null;
+      render();
     } else if (act === "discard" && stalled) {
       deletePoint(stalled.id);
     }

@@ -6,5 +6,7 @@
   <string>WiFiSight needs Location Services to read Wi-Fi network names (SSID) and BSSIDs from macOS.</string>
   <key>NSLocationUsageDescription</key>
   <string>WiFiSight needs Location Services to read Wi-Fi network names (SSID) and BSSIDs from macOS.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>WiFiSight connects to external probes on your network and, if you turn them on, runs connectivity checks against your router.</string>
 </dict>
 </plist>

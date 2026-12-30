@@ -1,7 +1,7 @@
 //! Thin per-OS Wi-Fi scanners.
 //!
 //! Each backend returns [`wifi_core::RawBss`] (BSSID, frequency, RSSI, raw IEs);
-//! all interpretation happens in `wifi-core`.
+//! all interpretation happens in `wifi-core`. [`net`] has the connectivity checks.
 //!
 //! | OS      | API                         | Notes |
 //! |---------|-----------------------------|-------|
@@ -11,6 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 use wifi_core::RawBss;
+
+pub mod net;
 
 #[cfg(target_os = "linux")]
 mod linux;

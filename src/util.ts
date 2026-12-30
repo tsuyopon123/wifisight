@@ -48,16 +48,6 @@ export function placeTip(tip: HTMLElement, e: MouseEvent, width: number) {
   tip.style.top = `${Math.max(4, e.offsetY - tip.offsetHeight - 10)}px`;
 }
 
-/** Show/hide-columns popover at (x, y): one checkbox per column (`data-col`), then `extra` HTML. */
-export function openColumnPicker(pop: HTMLElement, cols: { key: string; label: string }[], hidden: string[], x: number, y: number, extra = "") {
-  pop.innerHTML =
-    cols.map((c) => `<label class="check"><input type="checkbox" data-col="${c.key}"${hidden.includes(c.key) ? "" : " checked"} /> ${c.label}</label>`).join("") + extra;
-  pop.style.left = "0"; // measure at full width: where it sat last time may have squeezed it
-  pop.hidden = false;
-  pop.style.left = `${Math.min(x, innerWidth - pop.offsetWidth - 8)}px`;
-  pop.style.top = `${y}px`;
-}
-
 /**
  * One CSV cell. Text that a spreadsheet would run as a formula gets a ' before the sign (anyone nearby can name an
  * SSID `=HYPERLINK(…)`), also after a `;`, tab or line break: where Excel splits on `;`, our quotes don't hold a cell
@@ -94,7 +84,7 @@ export function keepFocus(root: HTMLElement, attrs: string[], rebuild: () => voi
 }
 
 /** Light UI? Settings › Theme wins over the OS setting. */
-function isLight(): boolean {
+export function isLight(): boolean {
   const t = document.documentElement.dataset.theme;
   return t ? t !== "dark" : !!window.matchMedia?.("(prefers-color-scheme: light)").matches;
 }

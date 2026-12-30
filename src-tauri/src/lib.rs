@@ -5,7 +5,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::UpdaterExt;
 use wifi_core::{OuiDb, Snapshot};
-use wifi_scan::{Interface, LinkInfo, ScanOptions};
+use wifi_scan::{net::CheckResult, Interface, LinkInfo, ScanOptions};
 
 const OUI_URL: &str = "https://standards-oui.ieee.org/oui/oui.csv";
 /// Published releases, newest first, pre-releases included (drafts are hidden without auth).
@@ -63,12 +63,11 @@ fn platform_info(app: tauri::AppHandle, state: State<'_, AppState>) -> PlatformI
     }
 }
 
-/// GET JSON from an external probe (`wifisight-cli serve`). `probe` is "host:port" or a URL;
-/// `iface` becomes `?iface=` (none = the probe's default interface).
-fn probe_get<T: serde::de::DeserializeOwned>(
+/// GET JSON from an external probe (`wifisight-cli serve`). `probe` is "host:port" or a URL.
+fn probe_get<'a, T: serde::de::DeserializeOwned>(
     probe: &str,
     path: &str,
-    iface: Option<&str>,
+    query: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<T, String> {
     let base = probe.trim().trim_end_matches('/');
     let url = if base.contains("://") {
@@ -76,16 +75,22 @@ fn probe_get<T: serde::de::DeserializeOwned>(
     } else {
         format!("http://{base}{path}")
     };
+    // scans (13 s at most) and checks of several pings (13 s) wait for each other, also for those of other clients
+    let secs = match path {
+        "/check" => 45,
+        "/scan" => 25,
+        _ => 15,
+    };
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .timeout_connect(Some(std::time::Duration::from_secs(5)))
+        .timeout_global(Some(std::time::Duration::from_secs(secs)))
         .http_status_as_error(false)
         .build()
         .into();
-    let mut req = agent.get(&url);
-    if let Some(i) = iface {
-        req = req.query("iface", i);
-    }
-    let mut res = req
+    let mut res = agent
+        .get(&url)
+        .header("X-WiFiSight", "1") // /check insists on it
+        .query_pairs(query)
         .call()
         .map_err(|e| format!("probe {base} unreachable: {e}"))?;
     let status = res.status();
@@ -101,16 +106,21 @@ fn probe_get<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&body).map_err(|e| format!("probe {base}: bad response: {e}"))
 }
 
+/// `?iface=`; none = the probe's default interface.
+fn iface_query(iface: &Option<String>) -> Option<(&str, &str)> {
+    iface.as_deref().map(|i| ("iface", i))
+}
+
 /// Probe health check (`GET /`): app name, version, OS.
 #[tauri::command]
 async fn probe_info(probe: String) -> Result<serde_json::Value, String> {
-    blocking(move || probe_get(&probe, "/", None)).await
+    blocking(move || probe_get(&probe, "/", [])).await
 }
 
 #[tauri::command]
 async fn list_interfaces(probe: Option<String>) -> Result<Vec<Interface>, String> {
     blocking(move || match probe_addr(probe) {
-        Some(p) => probe_get(&p, "/interfaces", None),
+        Some(p) => probe_get(&p, "/interfaces", []),
         None => wifi_scan::interfaces().map_err(|e| e.to_string()),
     })
     .await
@@ -123,8 +133,26 @@ async fn link_info(
     probe: Option<String>,
 ) -> Result<Option<LinkInfo>, String> {
     blocking(move || match probe_addr(probe) {
-        Some(p) => probe_get(&p, "/link", iface.as_deref()),
+        Some(p) => probe_get(&p, "/link", iface_query(&iface)),
         None => wifi_scan::link(iface.as_deref()).map_err(|e| e.to_string()),
+    })
+    .await
+}
+
+/// One connectivity check (see `wifi_scan::net::check`), run here or on the probe.
+#[tauri::command]
+async fn net_check(
+    target: String,
+    count: u32,
+    probe: Option<String>,
+) -> Result<CheckResult, String> {
+    blocking(move || match probe_addr(probe) {
+        Some(p) => probe_get(
+            &p,
+            "/check",
+            [("target", &*target), ("count", &count.to_string())],
+        ),
+        None => wifi_scan::net::check(&target, count),
     })
     .await
 }
@@ -134,12 +162,13 @@ async fn scan(
     state: State<'_, AppState>,
     iface: Option<String>,
     probe: Option<String>,
+    wait: bool,
 ) -> Result<Snapshot, String> {
     let oui = state.oui.clone();
     blocking(move || {
         let o = match probe_addr(probe) {
             Some(p) => {
-                let o: wifi_scan::ScanOutput = probe_get(&p, "/scan", iface.as_deref())?;
+                let o: wifi_scan::ScanOutput = probe_get(&p, "/scan", iface_query(&iface))?;
                 wifi_scan::ScanOutput {
                     interface: format!("probe:{}", o.interface),
                     ..o
@@ -148,7 +177,7 @@ async fn scan(
             None => wifi_scan::scan(&ScanOptions {
                 interface: iface,
                 trigger: true,
-                wait: false,
+                wait,
             })
             .map_err(|e| e.to_string())?,
         };
@@ -349,6 +378,7 @@ pub fn run() {
             probe_info,
             scan,
             link_info,
+            net_check,
             update_oui_db,
             save_text,
             autosave_write,
@@ -376,7 +406,7 @@ mod tests {
             let _ = write!(&s, "HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nnull");
             line
         });
-        let r: Option<u8> = super::probe_get(&addr, "/link", Some("{ab cd}&x")).unwrap();
+        let r: Option<u8> = super::probe_get(&addr, "/link", [("iface", "{ab cd}&x")]).unwrap();
         assert_eq!(r, None);
         let line = server.join().unwrap();
         assert!(line.starts_with("GET /link?iface=%7Bab%20cd%7D%26x "), "{line}");

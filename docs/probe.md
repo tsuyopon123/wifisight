@@ -114,6 +114,7 @@ API は次のとおりである。
 | `GET /scan?iface=wlan0` | スキャン結果（生、GUI が使う） |
 | `GET /bss?iface=wlan0` | Probe 側で解析したスキャン結果（`wifisight-cli scan --json` と同じ形） |
 | `GET /link?iface=wlan0` | 接続中のリンク（BSSID、送受信レート、MCS、NSS）。未接続なら `null` |
+| `GET /check?target=ping4%20gateway&count=5` | Probe から ping・DNS・HTTP を 1 件実行し、成否と時間を返す。ヘッダー `X-WiFiSight: 1` が必要 |
 | `GET /ui` | ブラウザ用の UI（デスクトップ版と同じ画面、HTML 1 ファイル） |
 
 GUI は `/link` を 1 秒ごとに呼び、ステータスバーとローミングログに使う。
@@ -121,9 +122,38 @@ Probe はふだん未接続で計測するので `null` が返る。
 Probe の位置でローミング試験をするときは、Probe を試験する SSID に接続しておく（例: `nmcli device wifi connect <SSID>`）。
 古い Probe は `/link` に 404 を返すが、GUI はそれを無視するのでスキャンには影響しない。
 
+`count` は ping の回数で、1〜10 を指定できる（省略時は 1）。
+DNS と HTTP は `count` にかかわらず 1 回だけ実行する。
+2 以上を指定すると、進行中のスキャンが終わるのを待ってから実行し、その間はほかのクライアントのスキャンも待たせる。
+`/check` の `target` には `ping4 ホスト`、`ping6 ホスト`、`dns 名前 レコード @サーバ`、`http URL` のどれかを書く。
+`dns` のレコードは `A`、`AAAA`、`CNAME`、`HTTPS`、`MX`、`NS`、`PTR`、`SOA`、`SRV`、`TXT` から選び、省くと `A` になる。
+`PTR` の名前には IP アドレスをそのまま書ける。
+ホストとサーバには `gateway`（デフォルトゲートウェイ）も使える。
+`dns` でサーバを省くと、OS に設定された DNS サーバへ直接問い合わせる（systemd-resolved のキャッシュは通らない）。
+`@gateway` は IPv4 のゲートウェイを指す。
+HTTP は、接続先と Probe の状態に応じて IPv4 と IPv6 のどちらかを使う。
+HTTPS で信頼するのは公的な認証局の証明書だけなので、社内の認証局の証明書を使うサーバーは失敗と出る。
+環境変数 `HTTP_PROXY` などのプロキシは使わない。
+送信元のインターフェースは指定できず、Probe の経路表に従う。
+有線で LAN につないだ Probe では、有線側の通信を確かめることになる。
+Wi-Fi の通信を確かめるには、Probe を試験する SSID に接続し、デフォルトルートを Wi-Fi 側に向ける。
+
+```sh
+curl -H 'X-WiFiSight: 1' 'wifiprobe.local:8737/check?target=ping4%20gateway&count=5'
+```
+
 ## セキュリティ
 
-API に認証はない（読み取り専用）。
+API に認証はない。
+`/check` のほかは読み取り専用である。
+`/check` は、呼び出した側が指定した宛先へ Probe から通信する。
+応答は成否、時間、短い説明（DNS で得た最初のレコード、HTTP のステータスなど）だけで、HTTP の本文は返さない。
+同じ LAN の人が開いた無関係な Web ページから呼ばれないよう、次の要求は断る。
+
+- ヘッダー `X-WiFiSight: 1` がない
+- Probe を `probe.example.com` のようなドメイン名で指している。IP アドレス、`.local` の名前、ドメインの付かないホスト名は使える
+
+ただし認証の代わりにはならず、LAN 内の機器は、Probe から届く範囲のホストやポートの有無を調べられる。
 `.deb` は入れた直後から `0.0.0.0:8737` で待ち受ける。
 信頼できるネットワークだけで使い、必要なら `--listen <IP>:8737` で待ち受けるアドレスを絞る。
 
@@ -133,6 +163,7 @@ API に認証はない（読み取り専用）。
 |---|---|
 | `wifiprobe.local` の名前解決ができない | Probe で `systemctl status avahi-daemon` を確認する。解決できなければ、Probe の IP アドレスを Probe 欄に直接入れる |
 | `permission denied` の警告が出る | unit の `AmbientCapabilities=CAP_NET_ADMIN` が有効か確認する。この権限がないと、Probe は前回のキャッシュ結果しか返さない |
+| ping だけが `ping isn't permitted here` になる | 権限なしの ping が無効になっている（`.deb` で入れた場合は自動で有効になる）。`/etc/sysctl.d/` に `net.ipv4.ping_group_range = 0 2147483647` を書いて `sudo sysctl --system` する |
 | Raspberry Pi でスキャンが遅い、または失敗する | 電圧低下の可能性がある。`vcgencmd get_throttled` が `0x0` 以外なら、電源かケーブルの給電能力が足りない |
 | 直結したら PC のインターネット接続が切れた | Probe の eth0 が `link-local` になっているか（DHCP でルーターを配っていないか）を確認する |
 

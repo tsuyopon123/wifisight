@@ -40,7 +40,18 @@ jobs:
       - name: Clippy (core / scanner / cli)
         run: cargo clippy -p wifi-core -p wifi-scan -p wifi-cli
       - name: Build CLI
+        env:
+          # link the C runtime into the .exe: a fresh Windows has no VCRUNTIME140.dll
+          # (tauri-build does the same for the app)
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build -p wifi-cli --release
+      - name: The CLI must not need the VC++ redistributable (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if LC_ALL=C grep -aiq 'vcruntime140' target/release/wifisight-cli.exe; then
+            echo "::error::wifisight-cli.exe imports VCRUNTIME140.dll"; exit 1
+          fi
       - name: Universal CLI (macOS)
         if: runner.os == 'macOS'
         run: |

@@ -1,5 +1,7 @@
 // Backend error strings → what happened and what to do about it.
 
+import type { Snapshot } from "./types";
+
 export type Act = "settings" | "location" | undefined;
 
 export interface Explained {
@@ -16,10 +18,18 @@ export const actions = (act: Act, attr: string) =>
       ? `<div class="acts"><button ${attr}="settings" class="primary">Check probe / interface…</button></div>`
       : "";
 
+/**
+ * The list is what the OS had cached, not a new scan (warnings: crates/wifi-scan/src/*.rs), or macOS
+ * hides everything (no location access): a BSS that isn't in it may well be there.
+ */
+export const isStale = ({ bss, warnings }: Pick<Snapshot, "bss" | "warnings">) =>
+  warnings.some((w) => /cached results|TRIGGER_SCAN failed|did not complete/i.test(w) || (!bss.length && /hidden by macOS/.test(w)));
+
 /** `probe`: the probe in use ("" = local Wi-Fi); `os`: platform of this app; `probePage`: running as the probe's /ui page. */
 export function explain(err: string, probe: string, os: string, probePage: boolean): Explained {
   const e = err.toLowerCase();
-  if (e.includes("desktop app"))
+  // api.ts DESKTOP_ONLY; just "desktop app" would also match Windows' "Let desktop apps access your location"
+  if (e.includes("only available in the desktop app"))
     return { title: "Scanning needs the desktop app", hint: "This browser preview can't reach Wi-Fi. Run the app (npm run tauri dev) to scan." };
   if (e.includes("probe")) {
     // probe_get: "unreachable" = no connection; "HTTP 500: …" = the probe answered but its scan failed
@@ -45,7 +55,7 @@ export function explain(err: string, probe: string, os: string, probePage: boole
     if (os === "macos")
       return { title: "Location access is off", hint: "macOS only lets apps scan Wi-Fi with Location Services on: System Settings › Privacy & Security › Location Services.", act: "location" };
     if (os === "windows")
-      return { title: "Location access is off", hint: "Windows needs Settings › Privacy & security › Location › “Let desktop apps access your location” to scan Wi-Fi.", act: "settings" };
+      return { title: "Location access is off", hint: "To scan Wi-Fi, turn on Location services, then “Let desktop apps access your location”, in Settings › Privacy & security › Location.", act: "settings" };
     return { title: "Scanning isn't permitted", hint: "Active scans need CAP_NET_ADMIN: sudo setcap cap_net_admin+ep <path to wifisight>, or run NetworkManager.", act: "settings" };
   }
   if (e.includes("no wi-fi interface"))

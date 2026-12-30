@@ -1,5 +1,9 @@
 #!/bin/sh
 set -e
+# sysctl.d is read at boot; until then, only replace the kernel's default (nobody), not an admin's choice
+if [ "$1" = configure ] && [ "$(tr '\t' ' ' < /proc/sys/net/ipv4/ping_group_range)" = "1 0" ]; then
+  sysctl -q -p /usr/lib/sysctl.d/00-wifisight-probe.conf || true
+fi
 # fresh install: enable and start. Upgrade / reinstall: (re)start only if enabled, so a service the
 # user disabled stays off, and one that was enabled before `apt remove` comes back.
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
